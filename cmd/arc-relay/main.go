@@ -24,6 +24,7 @@ import (
 	"github.com/comma-compliance/arc-relay/internal/oauth"
 	"github.com/comma-compliance/arc-relay/internal/proxy"
 	"github.com/comma-compliance/arc-relay/internal/recipes"
+	"github.com/comma-compliance/arc-relay/internal/safego"
 	"github.com/comma-compliance/arc-relay/internal/server"
 	"github.com/comma-compliance/arc-relay/internal/skills"
 	"github.com/comma-compliance/arc-relay/internal/skills/checker"
@@ -147,6 +148,7 @@ func main() {
 
 	// Auto-start all configured servers
 	go func() {
+		defer safego.Recover("auto-start servers")
 		servers, err := serverStore.List()
 		if err != nil {
 			slog.Warn("failed to list servers for auto-start", "err", err)
@@ -281,8 +283,10 @@ func main() {
 		ticker := time.NewTicker(15 * time.Minute)
 		defer ticker.Stop()
 		for range ticker.C {
-			oauthTokenStore.Cleanup()
-			oauthRefreshStore.Cleanup()
+			safego.Run("oauth token cleanup", func() {
+				oauthTokenStore.Cleanup()
+				oauthRefreshStore.Cleanup()
+			})
 		}
 	}()
 

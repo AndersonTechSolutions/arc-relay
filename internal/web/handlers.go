@@ -31,6 +31,7 @@ import (
 	"github.com/comma-compliance/arc-relay/internal/oauth"
 	"github.com/comma-compliance/arc-relay/internal/proxy"
 	"github.com/comma-compliance/arc-relay/internal/recipes"
+	"github.com/comma-compliance/arc-relay/internal/safego"
 	"github.com/comma-compliance/arc-relay/internal/skills"
 	"github.com/comma-compliance/arc-relay/internal/store"
 )
@@ -132,6 +133,7 @@ func (rl *ipRateLimiter) record(ip string) {
 }
 
 func (rl *ipRateLimiter) cleanup() {
+	defer safego.Recover("login rate limiter cleanup")
 	tick := rl.window / 3
 	if tick < 5*time.Minute {
 		tick = 5 * time.Minute
@@ -378,7 +380,7 @@ func (h *Handlers) StartSessionCleanup(interval time.Duration) {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for range ticker.C {
-			h.sessionStore.Cleanup()
+			safego.Run("session cleanup", h.sessionStore.Cleanup)
 		}
 	}()
 }
