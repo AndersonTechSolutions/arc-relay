@@ -406,6 +406,14 @@ func (s *Server) handleMCPProxy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if srv.ServerType == store.ServerTypeStdio {
+		if err := attachCommunicationsOrigin(r, srv.Name, &mcpReq); err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(mcp.NewErrorResponse(mcpReq.ID, mcp.ErrCodeInvalidParams, "Invalid Relay origin"))
+			return
+		}
+
+	}
 	resp, err := backend.Send(r.Context(), &mcpReq)
 	durationMs := time.Since(startTime).Milliseconds()
 	if err == nil && resp == nil {
