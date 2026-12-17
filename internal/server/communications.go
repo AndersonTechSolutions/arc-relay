@@ -41,6 +41,11 @@ func attachCommunicationsOrigin(r *http.Request, server string, req *mcp.Request
 }
 
 func odooOriginRegistration(server string) bool {
+	for _, profile := range []string{"drive-bays", "drive-labels", "drive-resolution", "drive-inventory"} {
+		if server == profile+"-production" || server == profile+"-staging" {
+			return true
+		}
+	}
 	for _, name := range []string{
 		"odoo-communications", "odoo-fulfillment", "odoo-helpdesk", "odoo-helpdesk-operator",
 		"odoo-inbound", "odoo-itad", "odoo-new-product-gui", "odoo-order-status", "odoo-quick-product",
