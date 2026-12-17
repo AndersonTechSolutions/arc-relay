@@ -1,0 +1,49 @@
+package server
+
+import (
+	"encoding/json"
+	"github.com/comma-compliance/arc-relay/internal/mcp"
+	"github.com/comma-compliance/arc-relay/internal/store"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestCommunicationsOrigin(t *testing.T) {
+	r := httptest.NewRequest("POST", "/", nil)
+	const server = "odoo-communications-production"
+	raw := `{"name":"submit_odoo_draft","arguments":{"body":"unchanged"},"_meta":{"progressToken":"p","andersontech/relayOrigin":{"relay_username":"fake"}}}`
+	req := &mcp.Request{Method: "tools/call", Params: []byte(raw)}
+	if attachCommunicationsOrigin(r, "other", req) != nil || string(req.Params) != raw {
+		t.Fatal("unrelated server changed")
+	}
+	if attachCommunicationsOrigin(r, server, req) == nil {
+		t.Fatal("missing user")
+	}
+	r = r.WithContext(WithUser(r.Context(), &store.User{ID: "u", Username: "ian"}))
+	for _, useKey := range []bool{true, false} {
+		caller := r
+		if useKey {
+			caller = r.WithContext(WithAPIKey(r.Context(), &store.APIKey{ID: "k", Name: "Agent", KeyHash: "private"}))
+		}
+		if err := attachCommunicationsOrigin(caller, server, req); err != nil {
+			t.Fatal(err)
+		}
+		var data struct {
+			Meta struct {
+				Origin   map[string]string `json:"andersontech/relayOrigin"`
+				Progress string            `json:"progressToken"`
+			} `json:"_meta"`
+			Arguments map[string]string
+		}
+		if err := json.Unmarshal(req.Params, &data); err != nil {
+			t.Fatal(err)
+		}
+		o := data.Meta.Origin
+		if data.Meta.Progress != "p" || data.Arguments["body"] != "unchanged" || o["relay_username"] != "ian" || o["relay_user_id"] != "u" {
+			t.Fatal("missing identity or changed payload")
+		}
+		if useKey && (len(o) != 4 || o["relay_key_id"] != "k" || o["relay_credential"] != "Agent") || !useKey && len(o) != 2 {
+			t.Fatal("unexpected key attribution")
+		}
+	}
+}
