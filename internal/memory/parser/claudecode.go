@@ -150,10 +150,44 @@ func flattenContent(raw json.RawMessage) (string, error) {
 		case "tool_use":
 			fmt.Fprintf(&b, "\n[TOOL_USE:%s] %s\n", blk.Name, string(blk.Input))
 		case "tool_result":
-			fmt.Fprintf(&b, "\n[TOOL_RESULT] %s\n", string(blk.Content))
+			fmt.Fprintf(&b, "\n[TOOL_RESULT] %s\n", string(omitImages(blk.Content)))
 		}
 	}
 	return b.String(), nil
+}
+
+// imageOmitted replaces the source of an image block inside a tool result.
+const imageOmitted = "[image omitted]"
+
+// omitImages drops the base64 payload of image blocks in a tool_result's
+// content. Browser and computer-use screenshots arrive this way; stored as
+// text they made up ~45% of memory.db and fed base64 junk into the FTS
+// index. Content without image blocks is returned byte-for-byte unchanged.
+func omitImages(raw json.RawMessage) json.RawMessage {
+	var items []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return raw
+	}
+	changed := false
+	for _, it := range items {
+		var typ string
+		if err := json.Unmarshal(it["type"], &typ); err != nil || typ != "image" {
+			continue
+		}
+		if _, ok := it["source"]; !ok {
+			continue
+		}
+		it["source"] = json.RawMessage(`"` + imageOmitted + `"`)
+		changed = true
+	}
+	if !changed {
+		return raw
+	}
+	out, err := json.Marshal(items)
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 // collapseSlashCommand replaces matched slash-command tags with a single
