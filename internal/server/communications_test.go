@@ -21,6 +21,8 @@ func TestCommunicationsOrigin(t *testing.T) {
 		"odoo-communications-staging-test",
 		"odoo-helpdesk-production",
 		"odoo-helpdesk-staging-test",
+		"odoo-helpdesk-operator-production",
+		"odoo-helpdesk-operator-staging-test",
 		"odoo-itad-production",
 		"odoo-itad-staging-test",
 		"odoo-new-product-gui-production",
@@ -29,6 +31,8 @@ func TestCommunicationsOrigin(t *testing.T) {
 		"odoo-quick-product-staging-test",
 		"odoo-rma-production",
 		"odoo-rma-staging-test",
+		"odoo-rma-operator-production",
+		"odoo-rma-operator-staging-test",
 	} {
 		t.Run(server, func(t *testing.T) {
 			testCommunicationsOrigin(t, server, raw)
