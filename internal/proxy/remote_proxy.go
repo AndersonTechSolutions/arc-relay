@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -209,6 +210,9 @@ func (p *RemoteProxy) doSend(ctx context.Context, req *mcp.Request) (*mcp.Respon
 	}
 
 	if httpResp.StatusCode != http.StatusOK {
+		if resp := rejectionResponse(req, httpResp); resp != nil {
+			return resp, httpResp.StatusCode, nil
+		}
 		return nil, httpResp.StatusCode, fmt.Errorf("remote server returned status %d", httpResp.StatusCode)
 	}
 
@@ -221,4 +225,34 @@ func (p *RemoteProxy) doSend(ctx context.Context, req *mcp.Request) (*mcp.Respon
 
 	resp, err := parseHTTPResponse(httpResp)
 	return resp, http.StatusOK, err
+}
+
+// optionalMethods are requests a client may probe with and that a server is
+// free not to implement. Some servers (Outline, the OpenAI docs server) answer
+// them with a bare HTTP 400 instead of a JSON-RPC "method not found"; on
+// 2026-12-16 that produced ~1,100 bogus proxy errors a week.
+var optionalMethods = map[string]bool{
+	"server/discover": true,
+}
+
+// rejectionResponse turns a 4xx reply into the JSON-RPC response the client
+// should see, or returns nil when the status is a real proxy error. A body
+// that is already a JSON-RPC error is passed through unchanged; a rejected
+// optional method becomes "method not found".
+func rejectionResponse(req *mcp.Request, httpResp *http.Response) *mcp.Response {
+	code := httpResp.StatusCode
+	if code < 400 || code >= 500 || code == http.StatusUnauthorized {
+		return nil
+	}
+	body, _ := io.ReadAll(io.LimitReader(httpResp.Body, 64<<10))
+	var rpc mcp.Response
+	if err := json.Unmarshal(body, &rpc); err == nil && rpc.Error != nil {
+		rpc.JSONRPC = "2.0"
+		rpc.ID = req.ID
+		return &rpc
+	}
+	if optionalMethods[req.Method] && (code == http.StatusBadRequest || code == http.StatusNotFound || code == http.StatusMethodNotAllowed) {
+		return mcp.NewErrorResponse(req.ID, mcp.ErrCodeMethodNotFound, "method not found: "+req.Method)
+	}
+	return nil
 }
