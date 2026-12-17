@@ -9,6 +9,20 @@ import (
 	"github.com/comma-compliance/arc-relay/internal/store"
 )
 
+func TestDriveOriginRegistration(t *testing.T) {
+	for _, profile := range []string{"drive-bays", "drive-labels", "drive-resolution", "drive-inventory"} {
+		for _, env := range []string{"production", "staging"} {
+			name := profile + "-" + env
+			t.Run(name, func(t *testing.T) {
+				testCommunicationsOrigin(t, name, `{"name":"drive_list_bays","arguments":{"body":"unchanged"},"_meta":{"progressToken":"p","andersontech/relayOrigin":{"relay_username":"fake"}}}`)
+				if odooOriginRegistration(name+"-other") || odooOriginRegistration("other-"+name) {
+					t.Fatal("unregistered name trusted")
+				}
+			})
+		}
+	}
+}
+
 func TestCommunicationsOrigin(t *testing.T) {
 	r := httptest.NewRequest("POST", "/", nil)
 	raw := `{"name":"submit_odoo_draft","arguments":{"body":"unchanged"},"_meta":{"progressToken":"p","andersontech/relayOrigin":{"relay_username":"fake"}}}`
