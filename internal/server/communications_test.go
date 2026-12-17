@@ -19,8 +19,12 @@ func TestCommunicationsOrigin(t *testing.T) {
 	for _, server := range []string{
 		"odoo-communications-production",
 		"odoo-communications-staging-test",
+		"odoo-itad-production",
+		"odoo-itad-staging-test",
 		"odoo-new-product-gui-production",
 		"odoo-new-product-gui-staging-test",
+		"odoo-quick-product-production",
+		"odoo-quick-product-staging-test",
 	} {
 		t.Run(server, func(t *testing.T) {
 			testCommunicationsOrigin(t, server, raw)
