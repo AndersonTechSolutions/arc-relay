@@ -29,6 +29,8 @@ func TestCommunicationsOrigin(t *testing.T) {
 		"odoo-new-product-gui-staging-test",
 		"odoo-quick-product-production",
 		"odoo-quick-product-staging-test",
+		"odoo-repair-warranty-production",
+		"odoo-repair-warranty-staging-test",
 		"odoo-rma-production",
 		"odoo-rma-staging-test",
 		"odoo-rma-operator-production",

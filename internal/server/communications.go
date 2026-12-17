@@ -44,7 +44,7 @@ func odooOriginRegistration(server string) bool {
 	for _, name := range []string{
 		"odoo-communications", "odoo-helpdesk", "odoo-helpdesk-operator",
 		"odoo-itad", "odoo-new-product-gui", "odoo-quick-product",
-		"odoo-rma", "odoo-rma-operator",
+		"odoo-repair-warranty", "odoo-rma", "odoo-rma-operator",
 	} {
 		if server == name+"-production" || strings.HasPrefix(server, name+"-staging-") {
 			return true
