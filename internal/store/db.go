@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/getsentry/sentry-go"
 	_ "github.com/mattn/go-sqlite3"
 
 	"github.com/comma-compliance/arc-relay/internal/safego"
@@ -24,7 +25,24 @@ type DB struct {
 	stopCh   chan struct{}
 }
 
+// OpenOptions tunes Open.
+type OpenOptions struct {
+	// BackgroundIntegrityCheck runs PRAGMA integrity_check in a goroutine after
+	// Open returns, instead of blocking on it. A full check reads every page,
+	// so on a multi-GB database it holds startup for minutes; use this for
+	// stores that are not needed to serve auth. Corruption found this way is
+	// logged and reported to Sentry rather than refusing to start.
+	BackgroundIntegrityCheck bool
+}
+
+// Open opens the database, refuses to start if PRAGMA integrity_check fails,
+// and runs pending migrations.
 func Open(path string, migrationsFS fs.FS) (*DB, error) {
+	return OpenWith(path, migrationsFS, OpenOptions{})
+}
+
+// OpenWith is Open with options.
+func OpenWith(path string, migrationsFS fs.FS, opts OpenOptions) (*DB, error) {
 	dsn := fmt.Sprintf("%s?_journal_mode=WAL&_foreign_keys=ON&_busy_timeout=5000&_synchronous=NORMAL", path)
 	sqlDB, err := sql.Open("sqlite3", dsn)
 	if err != nil {
@@ -37,13 +55,11 @@ func Open(path string, migrationsFS fs.FS) (*DB, error) {
 	}
 
 	// Refuse to start on a corrupt database - continuing writes makes recovery harder.
-	var result string
-	if err := sqlDB.QueryRow("PRAGMA integrity_check").Scan(&result); err != nil {
-		_ = sqlDB.Close()
-		return nil, fmt.Errorf("database integrity check: %w", err)
-	} else if result != "ok" {
-		_ = sqlDB.Close()
-		return nil, fmt.Errorf("database integrity check failed: %s (recover with: sqlite3 db '.recover' | sqlite3 new.db)", result)
+	if !opts.BackgroundIntegrityCheck {
+		if err := checkIntegrity(sqlDB); err != nil {
+			_ = sqlDB.Close()
+			return nil, err
+		}
 	}
 
 	// Set restrictive mode on the DB file. Best-effort — we log on failure
@@ -61,7 +77,40 @@ func Open(path string, migrationsFS fs.FS) (*DB, error) {
 		return nil, fmt.Errorf("running migrations: %w", err)
 	}
 
+	if opts.BackgroundIntegrityCheck {
+		go db.backgroundIntegrityCheck()
+	}
+
 	return db, nil
+}
+
+// checkIntegrity runs a full PRAGMA integrity_check.
+func checkIntegrity(sqlDB *sql.DB) error {
+	var result string
+	if err := sqlDB.QueryRow("PRAGMA integrity_check").Scan(&result); err != nil {
+		return fmt.Errorf("database integrity check: %w", err)
+	}
+	if result != "ok" {
+		return fmt.Errorf("database integrity check failed: %s (recover with: sqlite3 db '.recover' | sqlite3 new.db)", result)
+	}
+	return nil
+}
+
+func (db *DB) backgroundIntegrityCheck() {
+	defer safego.Recover("db integrity check")
+	start := time.Now()
+	err := checkIntegrity(db.DB)
+	select {
+	case <-db.stopCh:
+		return // shutting down; a query cut short by Close is not corruption
+	default:
+	}
+	if err != nil {
+		slog.Error("background database integrity check failed", "path", db.path, "err", err)
+		sentry.CaptureException(fmt.Errorf("%s: %w", db.path, err))
+		return
+	}
+	slog.Info("background database integrity check passed", "path", db.path, "took", time.Since(start).Round(time.Second))
 }
 
 // StartBackup runs periodic backups using VACUUM INTO, keeping the two most
@@ -92,6 +141,7 @@ func (db *DB) StopBackup() {
 
 // Close checkpoints the WAL and then closes the database.
 func (db *DB) Close() error {
+	db.stopOnce.Do(func() { close(db.stopCh) })
 	if _, err := db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
 		slog.Warn("wal checkpoint error", "err", err)
 	}

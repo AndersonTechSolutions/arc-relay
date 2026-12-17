@@ -179,7 +179,9 @@ func main() {
 	if memDBPath == "" {
 		memDBPath = filepath.Join(filepath.Dir(cfg.Database.Path), "memory.db")
 	}
-	memDB, err := store.Open(memDBPath, migrationsmemory.FS)
+	// The memory DB is multi-GB; a blocking integrity check held the HTTP
+	// listener closed for minutes on every restart. Check it in the background.
+	memDB, err := store.OpenWith(memDBPath, migrationsmemory.FS, store.OpenOptions{BackgroundIntegrityCheck: true})
 	if err != nil {
 		slog.Error("failed to open memory db", "err", err)
 		os.Exit(1)
