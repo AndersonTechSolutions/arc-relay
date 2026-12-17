@@ -2,26 +2,47 @@ package server
 
 import (
 	"encoding/json"
-	"github.com/comma-compliance/arc-relay/internal/mcp"
-	"github.com/comma-compliance/arc-relay/internal/store"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/comma-compliance/arc-relay/internal/mcp"
+	"github.com/comma-compliance/arc-relay/internal/store"
 )
 
 func TestCommunicationsOrigin(t *testing.T) {
 	r := httptest.NewRequest("POST", "/", nil)
-	const server = "odoo-communications-production"
 	raw := `{"name":"submit_odoo_draft","arguments":{"body":"unchanged"},"_meta":{"progressToken":"p","andersontech/relayOrigin":{"relay_username":"fake"}}}`
 	req := &mcp.Request{Method: "tools/call", Params: []byte(raw)}
 	if attachCommunicationsOrigin(r, "other", req) != nil || string(req.Params) != raw {
 		t.Fatal("unrelated server changed")
 	}
+	for _, server := range []string{
+		"odoo-communications-production",
+		"odoo-communications-staging-test",
+		"odoo-itad-production",
+		"odoo-itad-staging-test",
+		"odoo-new-product-gui-production",
+		"odoo-new-product-gui-staging-test",
+		"odoo-quick-product-production",
+		"odoo-quick-product-staging-test",
+	} {
+		t.Run(server, func(t *testing.T) {
+			testCommunicationsOrigin(t, server, raw)
+		})
+	}
+}
+
+func testCommunicationsOrigin(t *testing.T, server, raw string) {
+	t.Helper()
+	r := httptest.NewRequest("POST", "/", nil)
+	req := &mcp.Request{Method: "tools/call", Params: []byte(raw)}
 	if attachCommunicationsOrigin(r, server, req) == nil {
 		t.Fatal("missing user")
 	}
 	r = r.WithContext(WithUser(r.Context(), &store.User{ID: "u", Username: "ian"}))
 	for _, useKey := range []bool{true, false} {
 		caller := r
+		req.Params = []byte(raw)
 		if useKey {
 			caller = r.WithContext(WithAPIKey(r.Context(), &store.APIKey{ID: "k", Name: "Agent", KeyHash: "private"}))
 		}

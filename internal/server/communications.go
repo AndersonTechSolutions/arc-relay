@@ -11,8 +11,7 @@ import (
 
 // Replace caller-supplied attribution after middleware, immediately before dispatch.
 func attachCommunicationsOrigin(r *http.Request, server string, req *mcp.Request) error {
-	if req.Method != "tools/call" || (server != "odoo-communications-production" &&
-		!strings.HasPrefix(server, "odoo-communications-staging-")) {
+	if req.Method != "tools/call" || !odooOriginRegistration(server) {
 		return nil
 	}
 	user := UserFromContext(r.Context())
@@ -39,4 +38,13 @@ func attachCommunicationsOrigin(r *http.Request, server string, req *mcp.Request
 	var err error
 	req.Params, err = json.Marshal(params)
 	return err
+}
+
+func odooOriginRegistration(server string) bool {
+	for _, name := range []string{"odoo-communications", "odoo-itad", "odoo-new-product-gui", "odoo-quick-product"} {
+		if server == name+"-production" || strings.HasPrefix(server, name+"-staging-") {
+			return true
+		}
+	}
+	return false
 }
