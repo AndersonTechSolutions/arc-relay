@@ -6,12 +6,11 @@ entry saves you; promotions never demote.
 
 ## Enforced Rules (check every task)
 
-- **ARC-01** — Open PRs with `gh api repos/AndersonTechSolutions/arc-relay/pulls --input -` (or `--repo AndersonTechSolutions/arc-relay --head AndersonTechSolutions:<branch>`), and pin `--repo` on `gh pr checks/merge`. Never bare `gh pr create`: this clone is a fork and it targets `comma-compliance/arc-relay`. (hits: 3)
+- **ARC-01** — Open PRs with `gh api repos/AndersonTechSolutions/arc-relay/pulls --input -` (or `--repo AndersonTechSolutions/arc-relay --head AndersonTechSolutions:<branch>`), and pin `--repo` on `gh pr checks/merge`. Never bare `gh pr create`: this clone is a fork and it targets `comma-compliance/arc-relay`. (hits: 4)
+- **ARC-02** — Run tests, vet, govulncheck and gosec with `-tags sqlite_fts5` (`make test` or `CGO_ENABLED=1 go test -tags sqlite_fts5 ./...`); without it the memory migrations fail with "no such module: fts5". (hits: 3)
+- **ARC-03** — In a `golang:*-alpine` container, `apk add gcc musl-dev sqlite-dev git` and set git `safe.directory` and user before `go test`; the `internal/web` CheckDrift tests shell out to git. From a git worktree, also mount the main checkout's `.git` at its original absolute path, or git fails with "gitfile does not point to a valid repository". (hits: 3)
 
 ## Patterns (promote at 3 hits)
-
-- Ran plain `go test ./...` and got 14 `internal/web` failures "no such module: fts5" → the memory migrations need SQLite FTS5, which is only compiled in with the build tag → run `make test` (or `CGO_ENABLED=1 go test -tags sqlite_fts5 ./...`); same tag for vet/govulncheck/gosec. (hits: 2)
-- Ran the suite in `golang:1.26-alpine` and got 2 `internal/web` CheckDrift failures "exec: git: not found" → those tests shell out to git → install `git` in the container and set `safe.directory`/user before `go test` (podman: `apk add gcc musl-dev sqlite-dev git`). (hits: 2)
 
 ## Observations (first sightings)
 
