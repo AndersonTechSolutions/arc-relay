@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/comma-compliance/arc-relay/internal/mcp"
@@ -11,7 +12,11 @@ import (
 
 // Replace caller-supplied attribution after middleware, immediately before dispatch.
 func attachCommunicationsOrigin(r *http.Request, server string, req *mcp.Request) error {
-	if req.Method != "tools/call" || !odooOriginRegistration(server) {
+	if req.Method == "tools/list" && employeeRegistration.MatchString(server) {
+		if len(req.Params) == 0 || string(req.Params) == "null" {
+			req.Params = json.RawMessage("{}")
+		}
+	} else if req.Method != "tools/call" || !odooOriginRegistration(server) {
 		return nil
 	}
 	user := UserFromContext(r.Context())
@@ -40,7 +45,12 @@ func attachCommunicationsOrigin(r *http.Request, server string, req *mcp.Request
 	return err
 }
 
+var employeeRegistration = regexp.MustCompile(`^odoo-(catalog|inventory|printing|communications|fulfillment|helpdesk|helpdesk-operator|inbound|itad|new-product-gui|order-status|quick-product|repair-warranty|repair-operator|plastic-bin|rma|rma-operator)-(production|staging)-user-[a-z0-9][a-z0-9-]{0,63}$`)
+
 func odooOriginRegistration(server string) bool {
+	if employeeRegistration.MatchString(server) {
+		return true
+	}
 	for _, profile := range []string{"drive-bays", "drive-labels", "drive-resolution", "drive-inventory"} {
 		if server == profile+"-production" || server == profile+"-staging" {
 			return true
@@ -48,7 +58,7 @@ func odooOriginRegistration(server string) bool {
 	}
 	for _, name := range []string{
 		"odoo-communications", "odoo-fulfillment", "odoo-helpdesk", "odoo-helpdesk-operator",
-		"odoo-inbound", "odoo-itad", "odoo-new-product-gui", "odoo-order-status", "odoo-quick-product",
+		"odoo-inbound", "odoo-itad", "odoo-new-product-gui", "odoo-order-status", "odoo-plastic-bin", "odoo-quick-product",
 		"odoo-repair-warranty", "odoo-rma", "odoo-rma-operator",
 	} {
 		if server == name+"-production" || strings.HasPrefix(server, name+"-staging-") {
@@ -56,4 +66,30 @@ func odooOriginRegistration(server string) bool {
 		}
 	}
 	return false
+}
+
+// Check the final call after middleware. Employee registrations require explicit
+// profile grants even when the credential owner administers Relay.
+func (s *Server) employeeCallAllowed(r *http.Request, serverID string, req *mcp.Request) bool {
+	user := UserFromContext(r.Context())
+	if user == nil || user.ProfileID == nil || s.profileStore == nil {
+		return false
+	}
+	var call struct {
+		Name      string                     `json:"name"`
+		Arguments map[string]json.RawMessage `json:"arguments"`
+	}
+	if json.Unmarshal(req.Params, &call) != nil || call.Name == "" {
+		return false
+	}
+	names := []string{call.Name}
+	if call.Name == "create_plastic_bins" && call.Arguments["printer_id"] != nil && string(call.Arguments["printer_id"]) != "null" {
+		names = append(names, "print_plastic_bin_labels")
+	}
+	for _, name := range names {
+		if ok, err := s.profileStore.CheckPermission(*user.ProfileID, serverID, "tool", name); err != nil || !ok {
+			return false
+		}
+	}
+	return true
 }

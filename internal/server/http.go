@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -236,6 +237,14 @@ func (s *Server) ListenAndServe() error {
 		Handler:           s,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	if registration, ok := os.LookupEnv("ARC_RELAY_EMPLOYEE_REGISTRATION"); ok {
+		if err := s.configureRetirement(srv, registration); err != nil {
+			return err
+		}
+		if err := configureEmployeeListener(srv, s.cfg.PublicBaseURL(), registration); err != nil {
+			return err
+		}
+	}
 	return srv.ListenAndServe()
 }
 
@@ -333,6 +342,10 @@ func (s *Server) handleMCPProxy(w http.ResponseWriter, r *http.Request) {
 	// Check if this is a notification (no "id" field)
 	_, hasID := raw["id"]
 	if !hasID {
+		if employeeRegistration.MatchString(srv.Name) && !strings.HasPrefix(method, "notifications/") {
+			http.Error(w, "request id required", 400)
+			return
+		}
 		slog.Debug("proxy notification", "server", serverName, "method", method)
 		// Forward notification to backend if it supports it, then return 202
 		if notifier, ok := backend.(interface {
@@ -406,7 +419,15 @@ func (s *Server) handleMCPProxy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if srv.ServerType == store.ServerTypeStdio {
+	employeeHTTP := srv.ServerType == store.ServerTypeHTTP && employeeRegistration.MatchString(srv.Name) && srv.Name == os.Getenv("ARC_RELAY_EMPLOYEE_REGISTRATION")
+	if srv.ServerType == store.ServerTypeStdio || employeeHTTP {
+		if employeeRegistration.MatchString(srv.Name) && mcpReq.Method == "tools/call" {
+			if !s.employeeCallAllowed(r, srv.ID, &mcpReq) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(mcp.NewErrorResponse(mcpReq.ID, mcp.ErrCodeInternal, "employee grant required"))
+				return
+			}
+		}
 		if err := attachCommunicationsOrigin(r, srv.Name, &mcpReq); err != nil {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(mcp.NewErrorResponse(mcpReq.ID, mcp.ErrCodeInvalidParams, "Invalid Relay origin"))
@@ -462,7 +483,9 @@ func (s *Server) handleMCPProxy(w http.ResponseWriter, r *http.Request) {
 	// (see checkEndpointAccess) — otherwise an admin assigned to a profile that
 	// happens to have no permissions for this server gets an empty tools array
 	// while invocations still succeed.
-	if user != nil && user.Role != "admin" && user.ProfileID != nil && s.profileStore != nil {
+	if (srv.ServerType == store.ServerTypeStdio || employeeHTTP) && employeeRegistration.MatchString(srv.Name) && mcpReq.Method == "tools/list" {
+		resp = s.filterProfileList(resp, mcpReq.Method, user, srv.ID, true)
+	} else if user != nil && user.Role != "admin" && user.ProfileID != nil && s.profileStore != nil {
 		resp = s.filterListResponse(resp, mcpReq.Method, user, srv.ID)
 	}
 
@@ -539,18 +562,26 @@ func (s *Server) checkEndpointAccess(r *http.Request, serverID string, req *mcp.
 // to only include endpoints the user's profile grants access to. This reduces the
 // context window for LLM clients to only the actions they can actually perform.
 func (s *Server) filterListResponse(resp *mcp.Response, method string, user *store.User, serverID string) *mcp.Response {
-	if resp == nil || resp.Error != nil || user == nil || user.ProfileID == nil {
-		return resp
-	}
-	// Admins bypass profile-based list filtering so discovery mirrors their
-	// invocation-time bypass in checkEndpointAccess. Without this, an admin
-	// whose effective profile has no permissions for the target server gets
-	// an empty tools/list while tools/call still succeeds — confusing clients
-	// like Claude Code that build tool menus from the list response.
-	if user.Role == "admin" {
-		return resp
-	}
+	return s.filterProfileList(resp, method, user, serverID, false)
+}
 
+// Employee registrations require a grant for discovery as well as invocation.
+func (s *Server) filterProfileList(resp *mcp.Response, method string, user *store.User, serverID string, employee bool) *mcp.Response {
+	if resp == nil || resp.Error != nil {
+		return resp
+	}
+	unavailable := func() *mcp.Response {
+		if employee {
+			resp.Result = json.RawMessage(`{"tools":[]}`)
+		}
+		return resp
+	}
+	if user == nil || user.ProfileID == nil || s.profileStore == nil {
+		return unavailable()
+	}
+	if !employee && user.Role == "admin" {
+		return resp
+	}
 	var endpointType, listKey, nameField string
 	switch method {
 	case "tools/list":
@@ -567,7 +598,7 @@ func (s *Server) filterListResponse(resp *mcp.Response, method string, user *sto
 	perms, err := s.profileStore.GetPermissionsForServer(*user.ProfileID, serverID)
 	if err != nil {
 		slog.Warn("error fetching profile permissions for filtering", "err", err)
-		return resp
+		return unavailable()
 	}
 	permSet := make(map[string]bool)
 	for _, p := range perms {
@@ -579,16 +610,16 @@ func (s *Server) filterListResponse(resp *mcp.Response, method string, user *sto
 	// Parse the result object
 	var result map[string]json.RawMessage
 	if err := json.Unmarshal(resp.Result, &result); err != nil {
-		return resp
+		return unavailable()
 	}
 	listRaw, ok := result[listKey]
 	if !ok {
-		return resp
+		return unavailable()
 	}
 
 	var items []json.RawMessage
 	if err := json.Unmarshal(listRaw, &items); err != nil {
-		return resp
+		return unavailable()
 	}
 
 	// Filter to only permitted items

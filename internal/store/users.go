@@ -709,3 +709,17 @@ func (s *UserStore) ListAllAPIKeys() ([]*APIKeyWithOwner, error) {
 	}
 	return out, rows.Err()
 }
+
+// ActivateEmployee permits only the first password choice for an invited employee.
+func (s *UserStore) ActivateEmployee(id, password string) bool {
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return false
+	}
+	result, err := s.db.Exec("UPDATE users SET password_hash=?,must_change_password=FALSE WHERE id=? AND role='user' AND must_change_password=TRUE", string(hash), id)
+	if err != nil {
+		return false
+	}
+	n, err := result.RowsAffected()
+	return err == nil && n == 1
+}

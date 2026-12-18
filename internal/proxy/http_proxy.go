@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
+	"os"
 	"sync"
+	"time"
 
 	"github.com/comma-compliance/arc-relay/internal/mcp"
 )
@@ -21,6 +24,15 @@ type HTTPProxy struct {
 
 // NewHTTPProxy creates a proxy to an HTTP MCP server.
 func NewHTTPProxy(targetURL string) *HTTPProxy {
+	if targetURL == "http://employee-catalog/mcp" && os.Getenv("ARC_RELAY_EMPLOYEE_REGISTRATION") != "" {
+		return &HTTPProxy{targetURL: targetURL, httpClient: &http.Client{
+			Timeout:       60 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "unix", "/run/employee/catalog.sock")
+			}},
+		}}
+	}
 	return &HTTPProxy{
 		targetURL:  targetURL,
 		httpClient: &http.Client{},

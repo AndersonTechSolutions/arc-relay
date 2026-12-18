@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -170,6 +171,7 @@ func newLoginRateLimiter() *loginRateLimiter {
 
 // Handlers holds dependencies for web UI handlers.
 type Handlers struct {
+	employeeFlows        employeeFlows
 	cfg                  *config.Config
 	servers              *store.ServerStore
 	users                *store.UserStore
@@ -553,6 +555,24 @@ func (h *Handlers) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (h *Handlers) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if registration := os.Getenv("ARC_RELAY_EMPLOYEE_REGISTRATION"); registration != "" {
+		if mode := os.Getenv("ARC_RELAY_EMPLOYEE_AUTH"); mode != "" {
+			if mode != "keycloak" {
+				http.Error(w, "Invalid employee configuration", http.StatusServiceUnavailable)
+				return
+			}
+			h.employeeSSO(w, r)
+			return
+		}
+		if r.URL.Query().Get("setup") == "1" {
+			h.employeeSetup(w, r, registration)
+			return
+		}
+		if r.Method == "POST" && (r.FormValue("username") != os.Getenv("ARC_RELAY_EMPLOYEE_USERNAME") || !strings.HasPrefix(r.FormValue("next"), "/authorize?")) {
+			http.Error(w, "Start sign-in from your assigned MCP connector.", http.StatusForbidden)
+			return
+		}
+	}
 	if r.Method == http.MethodGet {
 		next := r.URL.Query().Get("next")
 		h.renderLogin(w, "", next)
