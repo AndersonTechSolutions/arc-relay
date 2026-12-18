@@ -57,3 +57,12 @@ func TestEmployeeRetirement(t *testing.T) {
 		}
 	}
 }
+
+func TestRetirementRejectsOtherTokenPaths(t *testing.T) {
+	t.Setenv("ARC_RELAY_EMPLOYEE_ID", "test")
+	t.Setenv("ARC_RELAY_EMPLOYEE_REVOKE_TOKEN_FILE", "/tmp/other-token")
+	err := (&Server{}).configureRetirement(&http.Server{}, "pilot")
+	if err == nil || err.Error() != "unexpected employee retirement token path" {
+		t.Fatalf("expected path rejection before reading a file, got %v", err)
+	}
+}

@@ -16,7 +16,7 @@ func (h *Handlers) employeeSetup(w http.ResponseWriter, r *http.Request, registr
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if r.Method == "GET" {
-		fmt.Fprint(w, `<!doctype html><meta name="viewport" content="width=device-width"><title>Employee catalog setup</title>
+		_, _ = fmt.Fprint(w, `<!doctype html><meta name="viewport" content="width=device-width"><title>Employee catalog setup</title>
  <style>body{font:17px system-ui;max-width:30rem;margin:10vh auto;padding:1rem;color:#17334a}label,input,button{display:block;margin:.6rem 0}input,button{font:inherit;padding:.7rem}button{background:#155877;color:white;border:0;border-radius:.4rem}</style>
  <h1>Employee catalog setup</h1><p>Choose a new Relay password. Use 12 or more characters and keep it separate from your Odoo password.</p>
  <form method="post" action="/login?setup=1"><input type="hidden" name="invitation" id="invitation">
@@ -48,8 +48,8 @@ func (h *Handlers) employeeSetup(w http.ResponseWriter, r *http.Request, registr
 	now := time.Now().Unix()
 	message := strings.Join([]string{"employee-setup-v1", registration, username, uid, exp}, "|")
 	if err != nil || len(public) != ed25519.PublicKeySize || sigErr != nil || expErr != nil || until <= now || until > now+86460 || uid == "" || username == "" || !ed25519.Verify(public, []byte(message), sig) || !h.users.ActivateEmployee(uid, pass) {
-		http.Error(w, "Invitation unavailable, expired or already used. Contact IT if you need help.", 403)
+		http.Error(w, "Invitation unavailable, expired or already used. Contact IT if you need help.", http.StatusForbidden)
 		return
 	}
-	fmt.Fprint(w, "<h1>Account activated</h1><p>Return to your email and add the connector in Claude or Codex. Sign in when prompted.</p>")
+	_, _ = fmt.Fprint(w, "<h1>Account activated</h1><p>Return to your email and add the connector in Claude or Codex. Sign in when prompted.</p>")
 }

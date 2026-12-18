@@ -16,7 +16,7 @@ func TestEmployeeSSO(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.handleLogin(w, httptest.NewRequest("GET", "/login?next=%2Fauthorize%3Fclient_id%3Dtest", nil))
 	u, err := w.Result().Location()
-	if err != nil || w.Code != 302 || u.Host != "login.andersontechsolutions.com" || u.Query().Get("code_challenge_method") != "S256" || u.Query().Get("nonce") == "" {
+	if err != nil || w.Code != 302 || u.Scheme != "https" || u.Host != "login.andersontechsolutions.com" || u.Path != "/realms/andersontech/protocol/openid-connect/auth" || u.Query().Get("code_challenge_method") != "S256" || u.Query().Get("nonce") == "" {
 		t.Fatal("expected Keycloak PKCE redirect")
 	}
 	state := u.Query().Get("state")

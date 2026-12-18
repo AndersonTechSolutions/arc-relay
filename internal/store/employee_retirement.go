@@ -14,7 +14,7 @@ func (s *UserStore) RetireEmployee(uid, registration string) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	var existing string
 	if err = tx.QueryRow("INSERT INTO employee_retirements(user_id,registration) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET user_id=excluded.user_id RETURNING registration", uid, registration).Scan(&existing); err != nil {
 		return err

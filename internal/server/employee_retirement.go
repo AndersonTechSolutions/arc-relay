@@ -45,7 +45,7 @@ func (s *Server) employeeGate(public http.Handler, uid, registration, token stri
 		gate.Lock()
 		defer gate.Unlock()
 		if err := s.users.RetireEmployee(uid, registration); err != nil {
-			http.Error(w, "cleanup pending", 503)
+			http.Error(w, "cleanup pending", http.StatusServiceUnavailable)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -58,7 +58,11 @@ func (s *Server) configureRetirement(srv *http.Server, registration string) erro
 	file := os.Getenv("ARC_RELAY_EMPLOYEE_REVOKE_TOKEN_FILE")
 	var token string
 	if file != "" {
-		b, err := os.ReadFile(file)
+		const mountPath = "/run/secrets/revoke.token"
+		if file != mountPath {
+			return errors.New("unexpected employee retirement token path")
+		}
+		b, err := os.ReadFile(mountPath)
 		if err != nil {
 			return err
 		}
@@ -84,13 +88,13 @@ func (s *Server) configureRetirement(srv *http.Server, registration string) erro
 		return err
 	}
 	if err = os.Chmod(path, 0600); err != nil {
-		l.Close()
+		_ = l.Close()
 		return err
 	}
 	control := &http.Server{Handler: revoke, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
 	go func() {
 		if err := control.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			srv.Close()
+			_ = srv.Close()
 		}
 	}()
 	return nil

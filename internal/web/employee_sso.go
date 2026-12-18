@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -73,7 +74,9 @@ func matchesEmployee(id *oidc.IDToken, claims employeeClaims, flow employeeFlow)
 func (h *Handlers) employeeSSO(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Cache-Control", "no-store")
-	deny := func() { http.Error(w, "Employee sign-in unavailable. Reconnect from your MCP client.", 403) }
+	deny := func() {
+		http.Error(w, "Employee sign-in unavailable. Reconnect from your MCP client.", http.StatusForbidden)
+	}
 	if r.Method != "GET" || os.Getenv("ARC_RELAY_EMPLOYEE_SUBJECT") == "" || os.Getenv("ARC_RELAY_EMPLOYEE_EMAIL") == "" {
 		deny()
 		return
@@ -94,7 +97,14 @@ func (h *Handlers) employeeSSO(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.SetCookie(w, &http.Cookie{Name: flowCookie, Value: v.browser, Path: "/", MaxAge: 300, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
-		http.Redirect(w, r, cfg.AuthCodeURL(state, oidc.Nonce(v.nonce), oauth2.S256ChallengeOption(v.verifier)), 302)
+		// Only the encoded OAuth parameters vary. Keep the destination fixed.
+		authURL, err := url.Parse(cfg.AuthCodeURL(state, oidc.Nonce(v.nonce), oauth2.S256ChallengeOption(v.verifier)))
+		if err != nil || authURL.Query().Get("state") != state {
+			deny()
+			return
+		}
+		w.Header().Set("Location", employeeProtocol+"/auth?"+authURL.Query().Encode())
+		w.WriteHeader(http.StatusFound)
 		return
 	}
 	c, err := r.Cookie(flowCookie)
@@ -134,5 +144,5 @@ func (h *Handlers) employeeSSO(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: "session", Value: sid, Path: "/", MaxAge: 900, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
-	http.Redirect(w, r, flow.next, 303)
+	http.Redirect(w, r, flow.next, http.StatusSeeOther)
 }

@@ -558,7 +558,7 @@ func (h *Handlers) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if registration := os.Getenv("ARC_RELAY_EMPLOYEE_REGISTRATION"); registration != "" {
 		if mode := os.Getenv("ARC_RELAY_EMPLOYEE_AUTH"); mode != "" {
 			if mode != "keycloak" {
-				http.Error(w, "Invalid employee configuration", 503)
+				http.Error(w, "Invalid employee configuration", http.StatusServiceUnavailable)
 				return
 			}
 			h.employeeSSO(w, r)
@@ -569,7 +569,7 @@ func (h *Handlers) handleLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if r.Method == "POST" && (r.FormValue("username") != os.Getenv("ARC_RELAY_EMPLOYEE_USERNAME") || !strings.HasPrefix(r.FormValue("next"), "/authorize?")) {
-			http.Error(w, "Start sign-in from your assigned MCP connector.", 403)
+			http.Error(w, "Start sign-in from your assigned MCP connector.", http.StatusForbidden)
 			return
 		}
 	}
