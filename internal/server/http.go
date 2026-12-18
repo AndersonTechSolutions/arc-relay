@@ -238,6 +238,9 @@ func (s *Server) ListenAndServe() error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	if registration, ok := os.LookupEnv("ARC_RELAY_EMPLOYEE_REGISTRATION"); ok {
+		if err := s.configureRetirement(srv, registration); err != nil {
+			return err
+		}
 		if err := configureEmployeeListener(srv, s.cfg.PublicBaseURL(), registration); err != nil {
 			return err
 		}
