@@ -103,13 +103,13 @@ func testCommunicationsOrigin(t *testing.T, server, raw string) {
 }
 
 func TestEmployeeRegistrationOrigin(t *testing.T) {
-	for _, profile := range []string{"catalog", "inventory", "printing", "plastic-bin", "repair-operator", "quick-product"} {
+	for _, profile := range []string{"catalog", "inventory", "printing", "plastic-bin", "repair-operator", "quick-product", "messaging"} {
 		for _, env := range []string{"staging", "production"} {
 			name := "odoo-" + profile + "-" + env + "-user-u123"
 			testCommunicationsOrigin(t, name, `{"name":"lookup","arguments":{"body":"unchanged"},"_meta":{"progressToken":"p","andersontech/relayOrigin":{"relay_user_id":"fake"}}}`)
 		}
 	}
-	for _, name := range []string{"odoo-catalog-production-user-", "odoo-unknown-production-user-u", "odoo-printing-production-user-u/other"} {
+	for _, name := range []string{"odoo-catalog-production-user-", "odoo-unknown-production-user-u", "odoo-printing-production-user-u/other", "odoo-messaging-production", "odoo-messaging-staging-x"} {
 		if odooOriginRegistration(name) {
 			t.Errorf("unexpected registration %s", name)
 		}
