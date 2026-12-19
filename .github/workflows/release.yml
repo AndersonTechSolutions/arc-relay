@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, ats-linux]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,6 +23,7 @@ jobs:
 
       - name: Install cross-compilation toolchains
         run: |
+          dpkg -s gcc-aarch64-linux-gnu >/dev/null 2>&1 && exit 0
           sudo apt-get update
           sudo apt-get install -y gcc-aarch64-linux-gnu
 
@@ -35,7 +36,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   docker:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, ats-linux]
     needs: release
     steps:
       - uses: actions/checkout@v4
