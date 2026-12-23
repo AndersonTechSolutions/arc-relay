@@ -13,6 +13,10 @@ import (
 	"github.com/comma-compliance/arc-relay/internal/store"
 )
 
+// DefaultArchiveAPIKeyHeader is the HTTP header name used for api_key archive
+// auth when no header is configured. It is a header name, not a credential.
+const DefaultArchiveAPIKeyHeader = "X-API-Key" // #nosec G101 -- HTTP header name, not a secret
+
 // ArchiveConfig configures the archive middleware.
 type ArchiveConfig struct {
 	URL              string `json:"url"`                          // Target URL to POST archived data
@@ -78,7 +82,7 @@ func ParseArchiveConfig(config json.RawMessage) (ArchiveConfig, error) {
 		cfg.Include = "both"
 	}
 	if cfg.APIKeyHeader == "" {
-		cfg.APIKeyHeader = "X-API-Key"
+		cfg.APIKeyHeader = DefaultArchiveAPIKeyHeader
 	}
 	return cfg, nil
 }
