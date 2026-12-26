@@ -420,7 +420,8 @@ func (s *Server) handleMCPProxy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	employeeHTTP := srv.ServerType == store.ServerTypeHTTP && employeeRegistration.MatchString(srv.Name) && srv.Name == os.Getenv("ARC_RELAY_EMPLOYEE_REGISTRATION")
+	employeeHTTP := srv.ServerType == store.ServerTypeHTTP && employeeRegistration.MatchString(srv.Name) && srv.Name == os.Getenv("ARC_RELAY_EMPLOYEE_REGISTRATION") ||
+		srv.ServerType == store.ServerTypeHTTP && sharedEmployeeRegistration(srv.Name) && employeeMultiMode()
 	if srv.ServerType == store.ServerTypeStdio || employeeHTTP {
 		if employeeRegistration.MatchString(srv.Name) && mcpReq.Method == "tools/call" {
 			if !s.employeeCallAllowed(r, srv.ID, &mcpReq) {
@@ -1193,4 +1194,9 @@ func (s *Server) toggleOptimize(w http.ResponseWriter, r *http.Request, id strin
 	slog.Info("optimize toggled", "server_id", id, "enabled", req.Enabled)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"enabled": req.Enabled})
+}
+
+// employeeMultiMode reports whether this relay serves the shared employee connector.
+func employeeMultiMode() bool {
+	return os.Getenv("ARC_RELAY_EMPLOYEE_MODE") == "multi" && os.Getenv("ARC_RELAY_EMPLOYEE_AUTH") == "keycloak"
 }

@@ -12,7 +12,7 @@ import (
 
 // Replace caller-supplied attribution after middleware, immediately before dispatch.
 func attachCommunicationsOrigin(r *http.Request, server string, req *mcp.Request) error {
-	if req.Method == "tools/list" && employeeRegistration.MatchString(server) {
+	if req.Method == "tools/list" && (employeeRegistration.MatchString(server) || sharedEmployeeRegistration(server)) {
 		if len(req.Params) == 0 || string(req.Params) == "null" {
 			req.Params = json.RawMessage("{}")
 		}
@@ -22,6 +22,9 @@ func attachCommunicationsOrigin(r *http.Request, server string, req *mcp.Request
 	user := UserFromContext(r.Context())
 	if user == nil || user.Username == "" || user.ID == "" {
 		return errors.New("missing Relay user")
+	}
+	if sharedEmployeeRegistration(server) && !relayUserID.MatchString(user.ID) {
+		return errors.New("invalid Relay user id")
 	}
 	origin := map[string]string{"relay_user_id": user.ID, "relay_username": user.Username}
 	if key := APIKeyFromContext(r.Context()); key != nil {
@@ -47,8 +50,16 @@ func attachCommunicationsOrigin(r *http.Request, server string, req *mcp.Request
 
 var employeeRegistration = regexp.MustCompile(`^odoo-(catalog|inventory|printing|communications|fulfillment|helpdesk|helpdesk-operator|inbound|itad|new-product-gui|order-status|quick-product|repair-warranty|repair-operator|plastic-bin|rma|rma-operator|messaging|seller-offers|shipping-quote)-(production|staging)-user-[a-z0-9][a-z0-9-]{0,63}$`)
 
+// relayUserID is the shape the shared employee worker accepts for relay_user_id.
+var relayUserID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+
+// sharedEmployeeRegistration names the multi-user employee connectors.
+func sharedEmployeeRegistration(server string) bool {
+	return server == "odoo-employee-production" || server == "odoo-employee-staging"
+}
+
 func odooOriginRegistration(server string) bool {
-	if employeeRegistration.MatchString(server) || server == "odoo-employee-production" || server == "odoo-employee-staging" {
+	if employeeRegistration.MatchString(server) || sharedEmployeeRegistration(server) {
 		return true
 	}
 	for _, profile := range []string{"drive-bays", "drive-labels", "drive-resolution", "drive-inventory"} {

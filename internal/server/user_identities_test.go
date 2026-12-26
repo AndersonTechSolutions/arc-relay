@@ -1,11 +1,13 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/comma-compliance/arc-relay/internal/mcp"
 	"github.com/comma-compliance/arc-relay/internal/store"
 	"github.com/comma-compliance/arc-relay/internal/testutil"
 )
@@ -108,6 +110,32 @@ func TestSharedEmployeeRegistrationOrigin(t *testing.T) {
 	for _, name := range []string{"odoo-employee", "odoo-employee-prod", "odoo-employee-production-user-a", "odoo-employee-staging-x", "xodoo-employee-production", "odoo-employee-production2"} {
 		if odooOriginRegistration(name) {
 			t.Errorf("unexpected registration %s", name)
+		}
+	}
+}
+
+func TestSharedEmployeeToolsListOrigin(t *testing.T) {
+	for _, name := range []string{"odoo-employee-production", "odoo-employee-staging"} {
+		r := httptest.NewRequest("POST", "/", nil)
+		r = r.WithContext(WithAPIKey(WithUser(r.Context(), &store.User{ID: "u-1_a", Username: "ian"}), &store.APIKey{ID: "k", Name: "Agent"}))
+		for _, params := range []string{"", "null", `{"cursor":"c"}`} {
+			req := &mcp.Request{Method: "tools/list", Params: []byte(params)}
+			if err := attachCommunicationsOrigin(r, name, req); err != nil {
+				t.Fatal(err)
+			}
+			var d struct {
+				Meta struct {
+					Origin map[string]string `json:"andersontech/relayOrigin"`
+				} `json:"_meta"`
+			}
+			if err := json.Unmarshal(req.Params, &d); err != nil || d.Meta.Origin["relay_user_id"] != "u-1_a" || d.Meta.Origin["relay_username"] != "ian" || d.Meta.Origin["relay_key_id"] != "k" || d.Meta.Origin["relay_credential"] != "Agent" {
+				t.Fatal(name, params, string(req.Params), err)
+			}
+		}
+		bad := httptest.NewRequest("POST", "/", nil)
+		bad = bad.WithContext(WithUser(bad.Context(), &store.User{ID: "bad id/../", Username: "ian"}))
+		if attachCommunicationsOrigin(bad, name, &mcp.Request{Method: "tools/list"}) == nil {
+			t.Fatal("malformed relay user id must be refused")
 		}
 	}
 }
