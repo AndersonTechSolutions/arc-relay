@@ -11,7 +11,7 @@ import (
 // Limits are per process, independent of forwarded headers and user identity.
 func employeeIngress(next http.Handler, base, registration string) (http.Handler, error) {
 	u, err := url.Parse(base)
-	if err != nil || u.Scheme != "https" || u.Host == "" || base != "https://"+u.Host || !employeeRegistration.MatchString(registration) {
+	if err != nil || u.Scheme != "https" || u.Host == "" || base != "https://"+u.Host || (!employeeRegistration.MatchString(registration) && !sharedEmployeeRegistration(registration)) {
 		return nil, fmt.Errorf("invalid employee ingress host or registration")
 	}
 	path := "/mcp/" + registration
@@ -93,4 +93,32 @@ func configureEmployeeListener(s *http.Server, base, registration string) error 
 	s.IdleTimeout = 60 * time.Second
 	s.WriteTimeout = 2 * time.Minute
 	return nil
+}
+
+// employeeStartup applies the employee-mode environment to srv. It returns
+// an error for any invalid combination, so a half-configured Relay never
+// listens. Single-user mode keeps its retirement gate; multi mode (one Relay
+// for every employee, Keycloak sign-in) needs a shared registration and has
+// no single-user identity to retire.
+func (s *Server) employeeStartup(srv *http.Server, mode, auth, registration string, registrationSet bool) error {
+	switch mode {
+	case "multi":
+		if auth != "keycloak" || !sharedEmployeeRegistration(registration) {
+			return fmt.Errorf("invalid employee multi-mode configuration")
+		}
+		return configureEmployeeListener(srv, s.cfg.PublicBaseURL(), registration)
+	case "", "single":
+		if !registrationSet {
+			return nil
+		}
+		if sharedEmployeeRegistration(registration) {
+			return fmt.Errorf("shared employee registration requires multi mode")
+		}
+		if err := s.configureRetirement(srv, registration); err != nil {
+			return err
+		}
+		return configureEmployeeListener(srv, s.cfg.PublicBaseURL(), registration)
+	default:
+		return fmt.Errorf("invalid employee mode")
+	}
 }

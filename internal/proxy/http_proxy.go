@@ -22,14 +22,25 @@ type HTTPProxy struct {
 	httpClient *http.Client
 }
 
+// employeeWorkerSocket is where the employee worker listens.
+var employeeWorkerSocket = "/run/employee/catalog.sock"
+
+// employeeWorkerSocketEnabled reports whether this Relay talks to the employee
+// worker: a single-user registration, or multi mode (startup requires the
+// shared registration there).
+func employeeWorkerSocketEnabled() bool {
+	return os.Getenv("ARC_RELAY_EMPLOYEE_REGISTRATION") != "" ||
+		(os.Getenv("ARC_RELAY_EMPLOYEE_MODE") == "multi" && os.Getenv("ARC_RELAY_EMPLOYEE_AUTH") == "keycloak")
+}
+
 // NewHTTPProxy creates a proxy to an HTTP MCP server.
 func NewHTTPProxy(targetURL string) *HTTPProxy {
-	if targetURL == "http://employee-catalog/mcp" && os.Getenv("ARC_RELAY_EMPLOYEE_REGISTRATION") != "" {
+	if targetURL == "http://employee-catalog/mcp" && employeeWorkerSocketEnabled() {
 		return &HTTPProxy{targetURL: targetURL, httpClient: &http.Client{
 			Timeout:       60 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 			Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(ctx, "unix", "/run/employee/catalog.sock")
+				return (&net.Dialer{}).DialContext(ctx, "unix", employeeWorkerSocket)
 			}},
 		}}
 	}
