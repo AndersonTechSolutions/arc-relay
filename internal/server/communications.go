@@ -12,7 +12,7 @@ import (
 
 // Replace caller-supplied attribution after middleware, immediately before dispatch.
 func attachCommunicationsOrigin(r *http.Request, server string, req *mcp.Request) error {
-	if req.Method == "tools/list" && (employeeRegistration.MatchString(server) || sharedEmployeeRegistration(server)) {
+	if req.Method == "tools/list" && employeeScoped(server) {
 		if len(req.Params) == 0 || string(req.Params) == "null" {
 			req.Params = json.RawMessage("{}")
 		}
@@ -56,6 +56,12 @@ var relayUserID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 // sharedEmployeeRegistration names the multi-user employee connectors.
 func sharedEmployeeRegistration(server string) bool {
 	return server == "odoo-employee-production" || server == "odoo-employee-staging"
+}
+
+// employeeScoped marks registrations whose calls and discovery need explicit
+// profile grants and a Relay origin stamp: per-user and shared employee ones.
+func employeeScoped(server string) bool {
+	return employeeRegistration.MatchString(server) || sharedEmployeeRegistration(server)
 }
 
 func odooOriginRegistration(server string) bool {

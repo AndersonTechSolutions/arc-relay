@@ -139,3 +139,59 @@ func TestSharedEmployeeToolsListOrigin(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedEmployeeGrantsAndDiscovery(t *testing.T) {
+	db := testutil.OpenTestDB(t)
+	s := &Server{profileStore: store.NewProfileStore(db)}
+	if _, err := db.Exec(`INSERT INTO servers (id,name,display_name,server_type,config,status,created_at,updated_at) VALUES ('s','odoo-employee-production','Employee','http','{}','stopped',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`); err != nil {
+		t.Fatal(err)
+	}
+	pa, err := s.profileStore.Create("a", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pb, err := s.profileStore.Create("b", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	padmin, err := s.profileStore.Create("admin-profile", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.profileStore.SetPermission(pa.ID, "s", "tool", "x"); err != nil {
+		t.Fatal(err)
+	}
+	call := func(u *store.User) bool {
+		r := httptest.NewRequest("POST", "/", nil)
+		r = r.WithContext(WithUser(r.Context(), u))
+		return s.employeeCallAllowed(r, "s", &mcp.Request{Method: "tools/call", Params: json.RawMessage(`{"name":"x"}`)})
+	}
+	a := &store.User{ID: "a", Username: "a", Role: "user", ProfileID: &pa.ID}
+	b := &store.User{ID: "b", Username: "b", Role: "user", ProfileID: &pb.ID}
+	adm := &store.User{ID: "r", Username: "root", Role: "admin", ProfileID: &padmin.ID}
+	if !employeeScoped("odoo-employee-production") || !employeeScoped("odoo-employee-staging") || employeeScoped("odoo-employee") {
+		t.Fatal("shared names must be employee scoped")
+	}
+	if !call(a) {
+		t.Fatal("granted user denied")
+	}
+	if call(b) {
+		t.Fatal("ungranted user allowed")
+	}
+	if call(adm) {
+		t.Fatal("admin without explicit grant allowed")
+	}
+	tools := `{"tools":[{"name":"x"},{"name":"y"}]}`
+	names := func(u *store.User) string {
+		return string(s.filterProfileList(&mcp.Response{Result: json.RawMessage(tools)}, "tools/list", u, "s", true).Result)
+	}
+	if got := names(a); got != `{"tools":[{"name":"x"}]}` {
+		t.Fatal("granted discovery", got)
+	}
+	if got := names(b); got != `{"tools":[]}` {
+		t.Fatal("ungranted discovery", got)
+	}
+	if got := names(adm); got != `{"tools":[]}` {
+		t.Fatal("admin discovery without grant", got)
+	}
+}
