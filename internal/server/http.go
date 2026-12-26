@@ -115,6 +115,7 @@ func (s *Server) routes() {
 	apiAuth := APIKeyAuth(s.users, baseURL)
 	s.mux.Handle("/api/servers", apiAuth(http.HandlerFunc(s.handleServers)))
 	s.mux.Handle("/api/servers/", apiAuth(http.HandlerFunc(s.handleServerByID)))
+	s.mux.Handle("/api/users/", apiAuth(http.HandlerFunc(s.handleUserByID)))
 
 	// Memory ingestion endpoint (API key auth only)
 	s.mux.Handle("/api/memory/ingest", apiAuth(http.HandlerFunc(s.memHandlers.HandleIngest)))

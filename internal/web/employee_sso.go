@@ -12,6 +12,8 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
+
+	"github.com/comma-compliance/arc-relay/internal/store"
 )
 
 const employeeIssuer = "https://login.andersontechsolutions.com/realms/andersontech"
@@ -64,11 +66,47 @@ type employeeClaims struct {
 	Verified bool   `json:"email_verified"`
 }
 
-func matchesEmployee(id *oidc.IDToken, claims employeeClaims, flow employeeFlow) bool {
+// employeeMulti reports whether one relay serves many employees, each linked
+// through the user_identities table instead of a fixed subject and email.
+func employeeMulti() bool {
+	return os.Getenv("ARC_RELAY_EMPLOYEE_MODE") == "multi" && os.Getenv("ARC_RELAY_EMPLOYEE_AUTH") == "keycloak"
+}
+
+// verifiedEmployee checks the claims every mode needs: a subject, the flow's
+// nonce and a verified company email.
+func verifiedEmployee(id *oidc.IDToken, claims employeeClaims, flow employeeFlow) bool {
 	email := strings.ToLower(claims.Email)
-	return id.Subject != "" && id.Subject == os.Getenv("ARC_RELAY_EMPLOYEE_SUBJECT") &&
-		id.Nonce != "" && id.Nonce == flow.nonce && claims.Verified &&
-		strings.HasSuffix(email, "@andersontechsolutions.com") && email == os.Getenv("ARC_RELAY_EMPLOYEE_EMAIL")
+	return id.Subject != "" && id.Nonce != "" && id.Nonce == flow.nonce && claims.Verified &&
+		strings.HasSuffix(email, "@andersontechsolutions.com")
+}
+
+func matchesEmployee(id *oidc.IDToken, claims employeeClaims, flow employeeFlow) bool {
+	return verifiedEmployee(id, claims, flow) && id.Subject == os.Getenv("ARC_RELAY_EMPLOYEE_SUBJECT") &&
+		strings.ToLower(claims.Email) == os.Getenv("ARC_RELAY_EMPLOYEE_EMAIL")
+}
+
+// resolveEmployee maps verified claims to the Relay user who may sign in, or nil.
+func (h *Handlers) resolveEmployee(id *oidc.IDToken, claims employeeClaims, flow employeeFlow) *store.User {
+	var u *store.User
+	var err error
+	if employeeMulti() {
+		if !verifiedEmployee(id, claims, flow) {
+			return nil
+		}
+		u, err = h.users.ResolveIdentity("keycloak", id.Subject, claims.Email)
+		if err != nil || u == nil || u.Role != "user" || u.DefaultProfileID == nil {
+			return nil
+		}
+		return u
+	}
+	if !matchesEmployee(id, claims, flow) {
+		return nil
+	}
+	u, err = h.users.Get(os.Getenv("ARC_RELAY_EMPLOYEE_ID"))
+	if err != nil || u == nil || u.Role != "user" || u.Username != os.Getenv("ARC_RELAY_EMPLOYEE_USERNAME") || u.DefaultProfileID == nil {
+		return nil
+	}
+	return u
 }
 
 func (h *Handlers) employeeSSO(w http.ResponseWriter, r *http.Request) {
@@ -77,7 +115,7 @@ func (h *Handlers) employeeSSO(w http.ResponseWriter, r *http.Request) {
 	deny := func() {
 		http.Error(w, "Employee sign-in unavailable. Reconnect from your MCP client.", http.StatusForbidden)
 	}
-	if r.Method != "GET" || os.Getenv("ARC_RELAY_EMPLOYEE_SUBJECT") == "" || os.Getenv("ARC_RELAY_EMPLOYEE_EMAIL") == "" {
+	if r.Method != "GET" || (!employeeMulti() && (os.Getenv("ARC_RELAY_EMPLOYEE_SUBJECT") == "" || os.Getenv("ARC_RELAY_EMPLOYEE_EMAIL") == "")) {
 		deny()
 		return
 	}
@@ -129,12 +167,12 @@ func (h *Handlers) employeeSSO(w http.ResponseWriter, r *http.Request) {
 	verifier := oidc.NewVerifier(employeeIssuer, keys, &oidc.Config{ClientID: employeeClient})
 	id, err := verifier.Verify(ctx, raw)
 	var claims employeeClaims
-	if err != nil || id.Claims(&claims) != nil || !matchesEmployee(id, claims, flow) {
+	if err != nil || id.Claims(&claims) != nil {
 		deny()
 		return
 	}
-	u, err := h.users.Get(os.Getenv("ARC_RELAY_EMPLOYEE_ID"))
-	if err != nil || u == nil || u.Role != "user" || u.Username != os.Getenv("ARC_RELAY_EMPLOYEE_USERNAME") || u.DefaultProfileID == nil {
+	u := h.resolveEmployee(id, claims, flow)
+	if u == nil {
 		deny()
 		return
 	}

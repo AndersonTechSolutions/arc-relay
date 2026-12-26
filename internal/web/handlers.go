@@ -555,6 +555,20 @@ func (h *Handlers) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (h *Handlers) handleLogin(w http.ResponseWriter, r *http.Request) {
+	switch os.Getenv("ARC_RELAY_EMPLOYEE_MODE") {
+	case "", "single":
+	case "multi":
+		// One relay for every employee: no fixed registration or username.
+		if os.Getenv("ARC_RELAY_EMPLOYEE_AUTH") != "keycloak" {
+			http.Error(w, "Invalid employee configuration", http.StatusServiceUnavailable)
+			return
+		}
+		h.employeeSSO(w, r)
+		return
+	default:
+		http.Error(w, "Invalid employee configuration", http.StatusServiceUnavailable)
+		return
+	}
 	if registration := os.Getenv("ARC_RELAY_EMPLOYEE_REGISTRATION"); registration != "" {
 		if mode := os.Getenv("ARC_RELAY_EMPLOYEE_AUTH"); mode != "" {
 			if mode != "keycloak" {
@@ -1837,10 +1851,12 @@ func (h *Handlers) handleUsers(w http.ResponseWriter, r *http.Request) {
 		users, _ := h.users.List()
 		profiles, _ := h.profileStore.List()
 		pendingInvites, _ := h.inviteStore.ListPending()
+		identities, _ := h.users.ListAllIdentities()
 		data := map[string]any{
 			"Nav":            "users",
 			"User":           user,
 			"Users":          users,
+			"Identities":     identities,
 			"Profiles":       profiles,
 			"PendingInvites": pendingInvites,
 		}
@@ -1858,12 +1874,14 @@ func (h *Handlers) handleUsers(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handlers) renderUsersList(w http.ResponseWriter, r *http.Request, errMsg string) {
 	users, _ := h.users.List()
+	identities, _ := h.users.ListAllIdentities()
 	profiles, _ := h.profileStore.List()
 	pendingInvites, _ := h.inviteStore.ListPending()
 	data := map[string]any{
 		"Nav":            "users",
 		"User":           getUser(r),
 		"Users":          users,
+		"Identities":     identities,
 		"Profiles":       profiles,
 		"PendingInvites": pendingInvites,
 	}
@@ -2325,10 +2343,12 @@ func (h *Handlers) handleUserResetPassword(w http.ResponseWriter, r *http.Reques
 	users, _ := h.users.List()
 	profiles, _ := h.profileStore.List()
 	pendingInvites, _ := h.inviteStore.ListPending()
+	identities, _ := h.users.ListAllIdentities()
 	h.render(w, r, "users.html", map[string]any{
 		"Nav":            "users",
 		"User":           getUser(r),
 		"Users":          users,
+		"Identities":     identities,
 		"Profiles":       profiles,
 		"PendingInvites": pendingInvites,
 		"Flash":          &Flash{Type: "success", Message: fmt.Sprintf("Password reset for %s. They will be required to change it on next login.", targetUser.Username)},

@@ -37,7 +37,11 @@
     <tbody>
       {{range .Users}}
       <tr>
-        <td>{{.Username}}</td>
+        <td>{{.Username}}
+          {{range index $.Identities .ID}}
+          <div style="font-size:0.75rem;color:var(--text-muted);">{{.Provider}}: {{.Email}}{{if .DisabledAt}} (disabled){{end}}</div>
+          {{end}}
+        </td>
         <td><span class="badge {{if eq .Role "admin"}}badge-running{{else}}badge-stopped{{end}}">{{.Role}}</span></td>
         <td>
           {{if .ProfileName}}

@@ -1,6 +1,9 @@
 package store
 
-import "errors"
+import (
+	"database/sql"
+	"errors"
+)
 
 func (s *UserStore) EmployeeRetired(uid string) (bool, error) {
 	var found bool
@@ -35,6 +38,38 @@ func (s *UserStore) RetireEmployee(uid, registration string) error {
 		return err
 	}
 	for _, q := range []string{"DELETE FROM sessions WHERE user_id=?", "DELETE FROM oauth_tokens WHERE user_id=?", "DELETE FROM invite_tokens WHERE redeemed_user_id=? OR profile_id=(SELECT default_profile_id FROM users WHERE id=?1)", "DELETE FROM api_keys WHERE user_id=?", "UPDATE users SET password_hash='!',must_change_password=0 WHERE id=?"} {
+		if _, err = tx.Exec(q, uid); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// RetireIdentityUser is the multi-user form of retirement: it disables one
+// plain user's identities and revokes that user's sessions and OAuth tokens.
+// The shared relay and every other user are untouched. Safe to repeat.
+func (s *UserStore) RetireIdentityUser(uid string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var role string
+	if err = tx.QueryRow("SELECT role FROM users WHERE id=?", uid).Scan(&role); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrUserNotFound
+		}
+		return err
+	}
+	if role != "user" {
+		return ErrUserNotFound
+	}
+	for _, q := range []string{
+		"UPDATE user_identities SET disabled_at=COALESCE(disabled_at,CURRENT_TIMESTAMP) WHERE user_id=?",
+		"DELETE FROM sessions WHERE user_id=?",
+		"DELETE FROM oauth_tokens WHERE user_id=?",
+		"DELETE FROM oauth_refresh_tokens WHERE user_id=?",
+	} {
 		if _, err = tx.Exec(q, uid); err != nil {
 			return err
 		}
