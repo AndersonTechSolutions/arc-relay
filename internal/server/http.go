@@ -115,6 +115,7 @@ func (s *Server) routes() {
 	apiAuth := APIKeyAuth(s.users, baseURL)
 	s.mux.Handle("/api/servers", apiAuth(http.HandlerFunc(s.handleServers)))
 	s.mux.Handle("/api/servers/", apiAuth(http.HandlerFunc(s.handleServerByID)))
+	s.mux.Handle("/api/users/", apiAuth(http.HandlerFunc(s.handleUserByID)))
 
 	// Memory ingestion endpoint (API key auth only)
 	s.mux.Handle("/api/memory/ingest", apiAuth(http.HandlerFunc(s.memHandlers.HandleIngest)))
@@ -342,7 +343,7 @@ func (s *Server) handleMCPProxy(w http.ResponseWriter, r *http.Request) {
 	// Check if this is a notification (no "id" field)
 	_, hasID := raw["id"]
 	if !hasID {
-		if employeeRegistration.MatchString(srv.Name) && !strings.HasPrefix(method, "notifications/") {
+		if employeeScoped(srv.Name) && !strings.HasPrefix(method, "notifications/") {
 			http.Error(w, "request id required", 400)
 			return
 		}
@@ -419,9 +420,10 @@ func (s *Server) handleMCPProxy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	employeeHTTP := srv.ServerType == store.ServerTypeHTTP && employeeRegistration.MatchString(srv.Name) && srv.Name == os.Getenv("ARC_RELAY_EMPLOYEE_REGISTRATION")
+	employeeHTTP := srv.ServerType == store.ServerTypeHTTP && employeeRegistration.MatchString(srv.Name) && srv.Name == os.Getenv("ARC_RELAY_EMPLOYEE_REGISTRATION") ||
+		srv.ServerType == store.ServerTypeHTTP && sharedEmployeeRegistration(srv.Name)
 	if srv.ServerType == store.ServerTypeStdio || employeeHTTP {
-		if employeeRegistration.MatchString(srv.Name) && mcpReq.Method == "tools/call" {
+		if employeeScoped(srv.Name) && mcpReq.Method == "tools/call" {
 			if !s.employeeCallAllowed(r, srv.ID, &mcpReq) {
 				w.Header().Set("Content-Type", "application/json")
 				_ = json.NewEncoder(w).Encode(mcp.NewErrorResponse(mcpReq.ID, mcp.ErrCodeInternal, "employee grant required"))
@@ -483,7 +485,7 @@ func (s *Server) handleMCPProxy(w http.ResponseWriter, r *http.Request) {
 	// (see checkEndpointAccess) — otherwise an admin assigned to a profile that
 	// happens to have no permissions for this server gets an empty tools array
 	// while invocations still succeed.
-	if (srv.ServerType == store.ServerTypeStdio || employeeHTTP) && employeeRegistration.MatchString(srv.Name) && mcpReq.Method == "tools/list" {
+	if (srv.ServerType == store.ServerTypeStdio || employeeHTTP) && employeeScoped(srv.Name) && mcpReq.Method == "tools/list" {
 		resp = s.filterProfileList(resp, mcpReq.Method, user, srv.ID, true)
 	} else if user != nil && user.Role != "admin" && user.ProfileID != nil && s.profileStore != nil {
 		resp = s.filterListResponse(resp, mcpReq.Method, user, srv.ID)
