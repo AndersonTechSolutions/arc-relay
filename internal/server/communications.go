@@ -110,3 +110,15 @@ func (s *Server) employeeCallAllowed(r *http.Request, serverID string, req *mcp.
 	}
 	return true
 }
+
+// employeeKeyAllowed lets a Relay API key (bots, unattended tools) call the
+// shared employee registration only when its owner is not an administrator.
+// Grants still come from the owner's profile (employeeCallAllowed) and the
+// origin stamp is the same as for OAuth users. OAuth callers are unaffected.
+func employeeKeyAllowed(r *http.Request, server string) bool {
+	if !sharedEmployeeRegistration(server) || APIKeyFromContext(r.Context()) == nil {
+		return true
+	}
+	user := UserFromContext(r.Context())
+	return user != nil && user.Role != "admin" && user.AccessLevel != "admin"
+}
