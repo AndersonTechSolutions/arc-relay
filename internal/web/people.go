@@ -76,6 +76,7 @@ type relayPerson struct {
 	Email       string     `json:"email"`
 	ProfileName string     `json:"profile_name"`
 	Retired     bool       `json:"retired"`
+	HasAPIKey   bool       `json:"has_api_key"`
 	LastSeenAt  *time.Time `json:"last_seen_at"`
 	Identities  []struct {
 		Subject string `json:"subject"`
@@ -118,14 +119,15 @@ type personView struct {
 	Email    string
 	Profile  string
 	Enabled  bool
-	NoLogin  bool // no linked identity: cannot sign in at all
+	Bot      bool // no identity but an API key (a bot account)
+	NoLogin  bool // neither identity nor key: cannot connect at all
 	LastSeen string
 }
 
 var peopleFlash = map[string]string{
 	"enabled":  "Access enabled.",
 	"disabled": "Access disabled. Their sessions and tokens were revoked.",
-	"failed":   "The change failed. Nothing was changed.",
+	"failed":   "The change could not be confirmed. Reload to see the current state.",
 }
 
 func (h *Handlers) handlePeople(w http.ResponseWriter, r *http.Request) {
@@ -147,18 +149,25 @@ func (h *Handlers) handlePeople(w http.ResponseWriter, r *http.Request) {
 	}
 	data["Selected"] = sel.Name
 	if m, ok := peopleFlash[r.URL.Query().Get("done")]; ok {
-		data["Flash"] = m
+		typ := "success"
+		if r.URL.Query().Get("done") == "failed" {
+			typ = "danger"
+		}
+		data["Flash"] = &Flash{Type: typ, Message: m}
 	}
 	people, err := newRelayClient(sel).People(r.Context())
 	if err != nil {
-		data["Error"] = fmt.Sprintf("Could not load people from %q: %v.", sel.Name, err)
+		data["Error"] = true
+		data["Flash"] = &Flash{Type: "danger", Message: fmt.Sprintf("Could not load people from %q: %v.", sel.Name, err)}
 		h.render(w, r, "people.html", data)
 		return
 	}
 	views := make([]personView, 0, len(people))
 	for _, p := range people {
+		bot := len(p.Identities) == 0 && p.HasAPIKey
 		v := personView{ID: p.UserID, Name: p.Username, Email: p.Email, Profile: p.ProfileName,
-			Enabled: !p.Retired && len(p.Identities) > 0, NoLogin: len(p.Identities) == 0, LastSeen: "never"}
+			Bot: bot, NoLogin: len(p.Identities) == 0 && !p.HasAPIKey, LastSeen: "never"}
+		v.Enabled = !p.Retired && !v.NoLogin
 		if p.LastSeenAt != nil {
 			v.LastSeen = timeAgoStr(*p.LastSeenAt)
 		}

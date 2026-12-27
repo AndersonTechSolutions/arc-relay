@@ -45,7 +45,8 @@
         <td><span class="badge badge-{{.ServerType}}">{{.ServerType}}</span></td>
         <td>
           <span class="badge badge-{{.Status}}">{{.Status}}</span>
-          {{if eq (printf "%s" .Status) "running"}}<span class="health-dot health-dot-{{.Health}}" title="MCP health: {{.Health}}{{if .HealthError}} - {{.HealthError}}{{end}}"></span>{{end}}
+          {{$sid := .ID}}{{with index $.ProblemText .ID}}<div style="font-size:0.75rem;color:var(--danger, #dc3545);" title="{{index $.ProblemFull $sid}}">{{.}}</div>{{end}}
+          {{if eq (printf "%s" .Status) "running"}}<span class="health-dot health-dot-{{.Health}}" title="MCP health: {{.Health}}{{if and $.IsAdmin .HealthError}} - {{.HealthError}}{{end}}"></span>{{end}}
         </td>
         <td>{{with index $.EndpointCounts .ID}}{{.}}{{else}}-{{end}}</td>
         {{if $.IsAdmin}}<td>{{index $.LastUsed .ID}}</td><td>{{index $.Calls7d .ID}}</td>{{end}}

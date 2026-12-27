@@ -50,7 +50,9 @@ func peopleRig(t *testing.T) (*dashRig, *fakeRelay, string) {
 			_, _ = w.Write([]byte(`{"people":[
 {"user_id":"u-active","username":"diego","email":"diego@andersontechsolutions.com","profile_name":"Warehouse","retired":false,"last_seen_at":"` + time.Now().Add(-2*time.Hour).UTC().Format(time.RFC3339) + `","identities":[{"subject":"s1"}]},
 {"user_id":"u-off","username":"jsmith","email":"jsmith@andersontechsolutions.com","profile_name":"","retired":true,"last_seen_at":null,"identities":[{"subject":"s2"}]},
-{"user_id":"u-new","username":"newbie","email":"","profile_name":"","retired":false,"last_seen_at":null,"identities":[]}]}`))
+{"user_id":"u-new","username":"newbie","email":"","profile_name":"","retired":false,"has_api_key":false,"last_seen_at":null,"identities":[]},
+{"user_id":"u-bot","username":"labelbot","email":"","profile_name":"Bots","retired":false,"has_api_key":true,"last_seen_at":null,"identities":[]},
+{"user_id":"u-botoff","username":"oldbot","email":"","profile_name":"","retired":true,"has_api_key":true,"last_seen_at":null,"identities":[]}]}`))
 		case strings.HasSuffix(r.URL.Path, "/retire") || strings.HasSuffix(r.URL.Path, "/unretire"):
 			w.WriteHeader(204)
 		default:
@@ -79,7 +81,8 @@ func TestPeoplePageListsPeople(t *testing.T) {
 	}
 	for _, want := range []string{"diego@andersontechsolutions.com", "2h ago", "Warehouse", "Active",
 		"jsmith@andersontechsolutions.com", "Off", "never", "Not linked",
-		"/people/prod/u-active/disable", "/people/prod/u-off/enable"} {
+		"/people/prod/u-active/disable", "/people/prod/u-off/enable",
+		"labelbot", "Bot (key)", "/people/prod/u-bot/disable", "/people/prod/u-botoff/enable"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
 		}
@@ -89,6 +92,9 @@ func TestPeoplePageListsPeople(t *testing.T) {
 	}
 	if strings.Contains(body, peopleToken) || strings.Contains(body, "127.0.0.1") {
 		t.Error("page leaks management token or URL")
+	}
+	if strings.Count(body, "Not linked") != 1 {
+		t.Errorf("only the account with neither identity nor key is Not linked; got %d", strings.Count(body, "Not linked"))
 	}
 	if len(fr.calledWith()) != 0 {
 		t.Errorf("GET changed something: %v", fr.calledWith())
@@ -228,5 +234,15 @@ func TestPeoplePageErrorsAreContained(t *testing.T) {
 	rig.h.handlePeople(w, rig.adminReq(t, "GET", "/people", nil))
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "No employee Relays are configured") {
 		t.Fatalf("none configured: %d", w.Code)
+	}
+}
+
+func TestPeopleFailedMessageIsHonest(t *testing.T) {
+	rig, _, _ := peopleRig(t)
+	w := httptest.NewRecorder()
+	rig.h.handlePeople(w, rig.adminReq(t, "GET", "/people?relay=prod&done=failed", nil))
+	body := w.Body.String()
+	if !strings.Contains(body, "could not be confirmed. Reload to see the current state.") || strings.Contains(body, "Nothing was changed") {
+		t.Errorf("flash: %s", body)
 	}
 }

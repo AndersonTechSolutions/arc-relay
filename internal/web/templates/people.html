@@ -15,9 +15,6 @@
   {{end}}
 </div>
 
-{{if .Flash}}<div class="card" style="border:1px solid var(--success, #28a745);">{{.Flash}}</div>{{end}}
-{{if .Error}}<div class="card" style="border:1px solid var(--danger, #dc3545);">{{.Error}}</div>{{end}}
-
 {{if not .Error}}
 <div class="card">
   {{if .People}}
@@ -27,7 +24,7 @@
     <tbody>
       {{range .People}}
       <tr>
-        <td>{{if .Email}}{{.Email}}{{else}}{{.Name}}{{end}}</td>
+        <td>{{if .Bot}}{{.Name}} <span class="badge badge-stdio">Bot (key)</span>{{else if .Email}}{{.Email}}{{else}}{{.Name}}{{end}}</td>
         <td>
           {{if .Enabled}}<span class="badge badge-running">Active</span>
           {{else if .NoLogin}}<span class="badge badge-stopped">Not linked</span>

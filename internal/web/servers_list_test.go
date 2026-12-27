@@ -221,3 +221,66 @@ func TestServersList_NonAdminHasNoUsageColumnsOrFilters(t *testing.T) {
 		t.Error("non-admin filter must not hide servers")
 	}
 }
+
+func TestServersList_ProblemReasonShownToAdminsOnly(t *testing.T) {
+	rig := newDashRig(t)
+	rig.h.requestLogs = store.NewRequestLogStore(rig.testDB)
+	sick := seedServer(t, rig, "sick-srv", store.StatusRunning)
+	if err := rig.serverStore.UpdateHealth(sick.ID, store.HealthUnhealthy, "401 from Odoo <script>alert(1)</script>"); err != nil {
+		t.Fatal(err)
+	}
+	broken := seedServer(t, rig, "broken-srv", store.StatusError)
+	long := strings.Repeat("boom ", 80)
+	if err := rig.serverStore.UpdateStatus(broken.ID, store.StatusError, long); err != nil {
+		t.Fatal(err)
+	}
+	fine := seedServer(t, rig, "fine-srv", store.StatusRunning)
+	_ = fine
+
+	body := serversBody(t, rig, "")
+	if !strings.Contains(body, "401 from Odoo &lt;script&gt;alert(1)&lt;/script&gt;") || strings.Contains(body, "<script>alert(1)") {
+		t.Errorf("health error missing or not escaped")
+	}
+	if !strings.Contains(body, "…") {
+		t.Errorf("long reason not truncated")
+	}
+	if !strings.Contains(body, `title="`+strings.TrimSpace(long)) {
+		t.Errorf("full reason missing from title")
+	}
+	if strings.Count(body, "boom boom") == 0 || strings.Contains(strings.SplitN(body, `title="`, 2)[0], strings.TrimSpace(long)) {
+		t.Errorf("visible text should be truncated")
+	}
+
+	nonAdmin, _ := rig.users.Create("na2", "pw", "user")
+	ps := store.NewProfileStore(rig.testDB)
+	p, _ := ps.Create("p2", "")
+	_ = ps.SetPermission(p.ID, sick.ID, "tool", "t")
+	nonAdmin.ProfileID = &p.ID
+	rig.h.profileStore = ps
+	rw := httptest.NewRecorder()
+	rig.h.handleServersList(rw, rig.userReq(t, nonAdmin, "GET", "/servers", nil))
+	if strings.Contains(rw.Body.String(), "401 from Odoo") {
+		t.Error("non-admin sees problem reason")
+	}
+}
+
+func TestServersList_LastUsedNotNeverForRealLogRow(t *testing.T) {
+	rig := newDashRig(t)
+	rig.h.requestLogs = store.NewRequestLogStore(rig.testDB)
+	srv := seedServer(t, rig, "zone-srv", store.StatusRunning)
+	// Written by the real store method, in a non-UTC zone.
+	zone := time.FixedZone("EST", -5*3600)
+	if err := rig.h.requestLogs.Create(&store.RequestLog{ServerID: srv.ID, UserID: rig.admin.ID, Method: "tools/call", Status: "ok", Timestamp: time.Now().Add(-3 * time.Hour).In(zone)}); err != nil {
+		t.Fatal(err)
+	}
+	body := serversBody(t, rig, "")
+	if !strings.Contains(body, "3h ago") || strings.Contains(body, "never") {
+		t.Errorf("last used wrong: want 3h ago, not never")
+	}
+	if !strings.Contains(body, "Unused 30 days 0") {
+		t.Errorf("a used server was counted as unused")
+	}
+	if strings.Contains(serversBody(t, rig, "?filter=unused"), ">zone-srv<") {
+		t.Errorf("used server listed under Unused")
+	}
+}

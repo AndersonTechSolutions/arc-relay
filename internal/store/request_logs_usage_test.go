@@ -27,6 +27,13 @@ func TestServerUsageByID(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Rows written in a non-UTC zone (as time.Now() is in production) still
+	// count, and the newest one is the last-used time.
+	zone := time.FixedZone("EST", -5*3600)
+	recent := time.Now().Add(-10 * time.Minute).In(zone)
+	if err := rl.Create(&RequestLog{ServerID: b.ID, UserID: u.ID, Method: "tools/call", Timestamp: recent}); err != nil {
+		t.Fatal(err)
+	}
 	got, err := rl.ServerUsageByID()
 	if err != nil {
 		t.Fatal(err)
@@ -34,7 +41,8 @@ func TestServerUsageByID(t *testing.T) {
 	if u := got[a.ID]; u.Calls7d != 2 || u.LastUsed == nil || time.Since(*u.LastUsed) > 2*time.Hour {
 		t.Fatalf("a: %+v", u)
 	}
-	if _, ok := got[b.ID]; ok {
-		t.Fatal("b has no calls and should be absent")
+	ub := got[b.ID]
+	if ub.Calls7d != 1 || ub.LastUsed == nil || ub.LastUsed.Sub(recent).Abs() > time.Second {
+		t.Fatalf("b (non-UTC row): %+v want last used %v", ub, recent)
 	}
 }

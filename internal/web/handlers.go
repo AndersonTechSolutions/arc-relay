@@ -909,6 +909,8 @@ func (h *Handlers) handleServersList(w http.ResponseWriter, r *http.Request) {
 		serverCallCounts, _ = h.requestLogs.ServerTotalCounts()
 		usage, _ = h.requestLogs.ServerUsageByID()
 	}
+	problemText := map[string]string{}
+	problemFull := map[string]string{}
 	lastUsed := map[string]string{}
 	calls7d := map[string]int{}
 	var problems, unused int
@@ -928,6 +930,11 @@ func (h *Handlers) handleServersList(w http.ResponseWriter, r *http.Request) {
 		isUnused := serverUnused30d(u)
 		if isProblem {
 			problems++
+			if isAdmin {
+				full := problemReason(s)
+				problemFull[s.ID] = full
+				problemText[s.ID] = truncateRunes(full, 160)
+			}
 		}
 		if isUnused {
 			unused++
@@ -947,6 +954,8 @@ func (h *Handlers) handleServersList(w http.ResponseWriter, r *http.Request) {
 		"ProblemCount":     problems,
 		"UnusedCount":      unused,
 		"LastUsed":         lastUsed,
+		"ProblemText":      problemText,
+		"ProblemFull":      problemFull,
 		"Calls7d":          calls7d,
 		"ServerTotal":      len(servers),
 		"ServersRunning":   running,
@@ -961,6 +970,29 @@ func (h *Handlers) handleServersList(w http.ResponseWriter, r *http.Request) {
 // MCP health check. Stopped servers are not problems.
 func serverHasProblem(s *store.Server) bool {
 	return s.Status == store.StatusError || (s.Status == store.StatusRunning && s.Health == store.HealthUnhealthy)
+}
+
+// problemReason is the visible reason for a problem server: the start error,
+// else the failing health check's error, else a generic note.
+func problemReason(s *store.Server) string {
+	if s.Status == store.StatusError && s.ErrorMsg != "" {
+		return s.ErrorMsg
+	}
+	if s.HealthError != "" {
+		return s.HealthError
+	}
+	if s.ErrorMsg != "" {
+		return s.ErrorMsg
+	}
+	return "No reason recorded"
+}
+
+func truncateRunes(s string, n int) string {
+	r := []rune(strings.Join(strings.Fields(s), " "))
+	if len(r) <= n {
+		return string(r)
+	}
+	return string(r[:n-1]) + "…"
 }
 
 // serverUnused30d is true when a server has had no calls in 30 days.
