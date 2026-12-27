@@ -56,8 +56,12 @@ func managementAddrsOverlap(a, b string) bool {
 	return wild(ha) || wild(hb) || strings.EqualFold(ha, hb)
 }
 
-func readManagementToken(path string) (string, error) {
-	f, err := os.Open(path)
+// managementTokenPath is the only token file the Relay reads: the compose
+// mount (same approach as the retirement token). Tests override it.
+var managementTokenPath = "/run/secrets/management.token"
+
+func readManagementToken() (string, error) {
+	f, err := os.Open(managementTokenPath)
 	if err != nil {
 		return "", fmt.Errorf("management token file: %w", err)
 	}
@@ -98,7 +102,10 @@ func (s *Server) managementStartup(public *http.Server, mode, publicAddr, addr, 
 	if managementAddrsOverlap(addr, publicAddr) {
 		return nil, errors.New("management address must differ from the public listener address")
 	}
-	token, err := readManagementToken(tokenFile)
+	if tokenFile != managementTokenPath {
+		return nil, fmt.Errorf("management token file must be %s", managementTokenPath)
+	}
+	token, err := readManagementToken()
 	if err != nil {
 		return nil, err
 	}

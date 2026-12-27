@@ -552,6 +552,11 @@ func (h *Handlers) handleTokenAuthorizationCode(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	if off, err := h.users.IsDisabled(ac.UserID); err != nil || off {
+		oauthError(w, http.StatusBadRequest, "invalid_grant", "invalid, expired, or already-used authorization code")
+		return
+	}
+
 	accessToken, err := h.mintAccessToken(ac.UserID, clientID, ac.Scope, ac.Resource)
 	if err != nil {
 		slog.Error("oauth token: failed to mint access token", "error", err)
@@ -604,6 +609,11 @@ func (h *Handlers) handleTokenRefresh(w http.ResponseWriter, r *http.Request) {
 
 	if clientID != "" && rt.ClientID != clientID {
 		oauthError(w, http.StatusBadRequest, "invalid_grant", "client_id mismatch")
+		return
+	}
+
+	if off, err := h.users.IsDisabled(rt.UserID); err != nil || off {
+		oauthError(w, http.StatusBadRequest, "invalid_grant", "invalid or expired refresh token")
 		return
 	}
 

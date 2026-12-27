@@ -97,6 +97,9 @@ func (h *Handlers) resolveEmployee(id *oidc.IDToken, claims employeeClaims, flow
 		if err != nil || u == nil || u.Role != "user" || u.DefaultProfileID == nil {
 			return nil
 		}
+		if off, err := h.users.IsDisabled(u.ID); err != nil || off {
+			return nil
+		}
 		_ = h.users.TouchLastSeen(u.ID)
 		return u
 	}

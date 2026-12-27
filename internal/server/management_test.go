@@ -1,6 +1,8 @@
 package server
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -9,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/comma-compliance/arc-relay/internal/config"
 	"github.com/comma-compliance/arc-relay/internal/store"
@@ -29,6 +32,15 @@ func tokenFile(t *testing.T, content string, perm os.FileMode) string {
 	return p
 }
 
+// useToken points the Relay's fixed token path at a test file for this test.
+func useToken(t *testing.T, path string) string {
+	t.Helper()
+	prev := managementTokenPath
+	managementTokenPath = path
+	t.Cleanup(func() { managementTokenPath = prev })
+	return path
+}
+
 func freeAddr(t *testing.T) string {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -41,6 +53,7 @@ func freeAddr(t *testing.T) string {
 
 func TestManagementStartupRefusals(t *testing.T) {
 	good := tokenFile(t, testMgmtToken+"\n", 0o600)
+	missing := filepath.Join(t.TempDir(), "none")
 	cases := []struct {
 		name, mode, public, addr, file string
 	}{
@@ -52,14 +65,21 @@ func TestManagementStartupRefusals(t *testing.T) {
 		{"wildcard management overlaps", "multi", "127.0.0.1:8080", "0.0.0.0:8080", good},
 		{"ipv6 wildcard overlaps", "multi", "127.0.0.1:8080", "[::]:8080", good},
 		{"unparseable address", "multi", "0.0.0.0:8080", "9090", good},
-		{"missing token file", "multi", "0.0.0.0:8080", "127.0.0.1:9090", filepath.Join(t.TempDir(), "none")},
+		{"missing token file", "multi", "0.0.0.0:8080", "127.0.0.1:9090", missing},
 		{"short token", "multi", "0.0.0.0:8080", "127.0.0.1:9090", tokenFile(t, "short", 0o600)},
 		{"world-readable token", "multi", "0.0.0.0:8080", "127.0.0.1:9090", tokenFile(t, testMgmtToken, 0o644)},
 		{"world-writable token", "multi", "0.0.0.0:8080", "127.0.0.1:9090", tokenFile(t, testMgmtToken, 0o602)},
 		{"address without token", "multi", "0.0.0.0:8080", "127.0.0.1:9090", ""},
 		{"token without address", "multi", "0.0.0.0:8080", "", good},
+		{"token path outside the mount", "multi", "0.0.0.0:8080", "127.0.0.1:9090", "/etc/passwd"},
 	}
+	prev := managementTokenPath
+	defer func() { managementTokenPath = prev }()
 	for _, tc := range cases {
+		managementTokenPath = tc.file
+		if tc.name == "token path outside the mount" {
+			managementTokenPath = good
+		}
 		srv, err := (&Server{}).managementStartup(&http.Server{}, tc.mode, tc.public, tc.addr, tc.file)
 		if err == nil {
 			if srv != nil {
@@ -79,7 +99,8 @@ func TestManagementStartupRefusals(t *testing.T) {
 
 func TestManagementStartupListens(t *testing.T) {
 	addr := freeAddr(t)
-	srv, err := (&Server{}).managementStartup(&http.Server{}, "multi", "127.0.0.1:1", addr, tokenFile(t, testMgmtToken, 0o640))
+	tf := useToken(t, tokenFile(t, testMgmtToken, 0o640))
+	srv, err := (&Server{}).managementStartup(&http.Server{}, "multi", "127.0.0.1:1", addr, tf)
 	if err != nil || srv == nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -369,5 +390,90 @@ func TestMCPAuthRecordsLastSeen(t *testing.T) {
 	h.ServeHTTP(httptest.NewRecorder(), r)
 	if p, _ := us.ListPeople(); p[0].LastSeenAt == nil {
 		t.Fatal("authenticated call not recorded")
+	}
+}
+
+func TestDisableBlocksEveryCredentialAndEnableRestores(t *testing.T) {
+	db := testutil.OpenTestDB(t)
+	us := store.NewUserStore(db)
+	s := &Server{users: us, profileStore: store.NewProfileStore(db), cfg: &config.Config{}}
+	h := s.managementHandler(testMgmtToken)
+	oauthTokens := store.NewOAuthTokenStore(db)
+
+	// A person with an identity, an API key and an OAuth token, plus a bot
+	// (key only, no identity).
+	alice, _ := us.Create("alice", "pw", "user")
+	bot, _ := us.Create("bot", "pw", "user")
+	if err := us.LinkIdentity(alice.ID, "keycloak", "sub-a", "alice@andersontechsolutions.com"); err != nil {
+		t.Fatal(err)
+	}
+	aliceKey, _, err := us.CreateAPIKey(alice.ID, "k", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	botKey, _, err := us.CreateAPIKey(bot.ID, "k", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := oauthTokens.Create("hash-a", alice.ID, "c", "", "", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	status := func(key string) int {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/mcp/x", nil)
+		r.Header.Set("Authorization", "Bearer "+key)
+		MCPAuth(us, oauthTokens, "https://x")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) })).ServeHTTP(w, r)
+		return w.Code
+	}
+	if status(aliceKey) != 200 || status(botKey) != 200 {
+		t.Fatal("keys should work before disable")
+	}
+	for _, id := range []string{alice.ID, bot.ID} {
+		if w := mgmtDo(h, testMgmtToken, "POST", "/manage/v1/people/"+id+"/retire", ""); w.Code != 204 {
+			t.Fatalf("retire: %d", w.Code)
+		}
+	}
+	if status(aliceKey) != 401 || status(botKey) != 401 {
+		t.Fatal("API keys must stop working after disable")
+	}
+	if u, _ := oauthTokens.Validate("anything"); u != nil {
+		t.Fatal("unexpected user")
+	}
+	// A token minted before the disable (inserted after the revoke) is refused too.
+	raw := "late-token"
+	sum := sha256.Sum256([]byte(raw))
+	if err := oauthTokens.Create(hex.EncodeToString(sum[:]), alice.ID, "c", "", "", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if status(raw) != 401 {
+		t.Fatal("OAuth token must be refused for a disabled user")
+	}
+	// The list shows both as retired, and tells the bot from a person.
+	var out struct {
+		People []store.Person `json:"people"`
+	}
+	_ = json.Unmarshal(mgmtDo(h, testMgmtToken, "GET", "/manage/v1/people", "").Body.Bytes(), &out)
+	for _, p := range out.People {
+		if !p.Retired || !p.HasAPIKey {
+			t.Errorf("%s: retired=%v has_api_key=%v", p.Username, p.Retired, p.HasAPIKey)
+		}
+		if p.Username == "bot" && len(p.Identities) != 0 {
+			t.Error("bot should have no identity")
+		}
+	}
+	// Keys were blocked, not deleted: enabling restores them.
+	for _, id := range []string{alice.ID, bot.ID} {
+		if w := mgmtDo(h, testMgmtToken, "POST", "/manage/v1/people/"+id+"/unretire", ""); w.Code != 204 {
+			t.Fatalf("unretire: %d", w.Code)
+		}
+	}
+	if status(aliceKey) != 200 || status(botKey) != 200 {
+		t.Fatal("API keys must work again after enable")
+	}
+	_ = json.Unmarshal(mgmtDo(h, testMgmtToken, "GET", "/manage/v1/people", "").Body.Bytes(), &out)
+	for _, p := range out.People {
+		if p.Retired {
+			t.Errorf("%s still retired", p.Username)
+		}
 	}
 }

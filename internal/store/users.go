@@ -494,6 +494,13 @@ func (s *UserStore) ValidateAPIKey(rawKey string) (*User, *APIKey, error) {
 		return nil, nil, nil
 	}
 
+	// A disabled user's keys are blocked (not deleted).
+	if off, err := s.IsDisabled(userID); err != nil {
+		return nil, nil, fmt.Errorf("checking user disabled: %w", err)
+	} else if off {
+		return nil, nil, nil
+	}
+
 	// Update last_used
 	_, _ = s.db.Exec("UPDATE api_keys SET last_used = ? WHERE key_hash = ?", time.Now(), keyHash)
 

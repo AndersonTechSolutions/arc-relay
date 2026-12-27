@@ -67,11 +67,12 @@ func (s *OAuthTokenStore) Validate(rawToken string) (*User, error) {
 	// Look up user with profile resolution
 	var user User
 	var defaultProfileID sql.NullString
+	var disabled bool
 	err = s.db.QueryRow(`
-		SELECT id, username, role, access_level, default_profile_id
+		SELECT id, username, role, access_level, default_profile_id, disabled_at IS NOT NULL
 		FROM users WHERE id = ?`, userID,
-	).Scan(&user.ID, &user.Username, &user.Role, &user.AccessLevel, &defaultProfileID)
-	if err != nil {
+	).Scan(&user.ID, &user.Username, &user.Role, &user.AccessLevel, &defaultProfileID, &disabled)
+	if err != nil || disabled {
 		return nil, nil
 	}
 	if defaultProfileID.Valid {
