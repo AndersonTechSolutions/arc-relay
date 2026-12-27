@@ -301,6 +301,11 @@ func (s *Server) handleMCPProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !employeeKeyAllowed(r, serverName) {
+		http.Error(w, `{"error":"administrator API keys are not accepted on the shared employee connector"}`, http.StatusForbidden)
+		return
+	}
+
 	srv, err := s.servers.GetByName(serverName)
 	if err != nil {
 		slog.Error("error looking up server", "server", serverName, "err", err)
