@@ -242,6 +242,13 @@ func (s *Server) ListenAndServe() error {
 	if err := s.employeeStartup(srv, os.Getenv("ARC_RELAY_EMPLOYEE_MODE"), os.Getenv("ARC_RELAY_EMPLOYEE_AUTH"), registration, ok); err != nil {
 		return err
 	}
+	mgmt, err := s.managementStartup(srv, os.Getenv("ARC_RELAY_EMPLOYEE_MODE"), addr, os.Getenv("ARC_RELAY_MANAGEMENT_ADDR"), os.Getenv("ARC_RELAY_MANAGEMENT_TOKEN_FILE"))
+	if err != nil {
+		return err
+	}
+	if mgmt != nil {
+		defer func() { _ = mgmt.Close() }()
+	}
 	return srv.ListenAndServe()
 }
 

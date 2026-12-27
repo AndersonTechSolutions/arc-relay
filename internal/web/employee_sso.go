@@ -97,6 +97,7 @@ func (h *Handlers) resolveEmployee(id *oidc.IDToken, claims employeeClaims, flow
 		if err != nil || u == nil || u.Role != "user" || u.DefaultProfileID == nil {
 			return nil
 		}
+		_ = h.users.TouchLastSeen(u.ID)
 		return u
 	}
 	if !matchesEmployee(id, claims, flow) {
