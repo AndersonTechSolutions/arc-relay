@@ -192,3 +192,39 @@ path = "/tmp/test.db"
 		}
 	})
 }
+
+func TestLoadEmployeeRelays(t *testing.T) {
+	write := func(body string) string {
+		p := filepath.Join(t.TempDir(), "c.toml")
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	cfg, err := Load(write(`
+[[employee_relays]]
+name = "prod"
+base_url = "http://employee-relay:9090/"
+token_file = "/run/secrets/prod.token"
+[[employee_relays]]
+name = "staging"
+base_url = "https://staging.internal"
+token_file = "/run/secrets/staging.token"
+`))
+	if err != nil || len(cfg.EmployeeRelays) != 2 || cfg.EmployeeRelays[0].BaseURL != "http://employee-relay:9090" {
+		t.Fatalf("load: %v %+v", err, cfg.EmployeeRelays)
+	}
+	for name, body := range map[string]string{
+		"no name":     "[[employee_relays]]\nbase_url=\"http://a:1\"\ntoken_file=\"/t\"",
+		"no token":    "[[employee_relays]]\nname=\"a\"\nbase_url=\"http://a:1\"",
+		"bad scheme":  "[[employee_relays]]\nname=\"a\"\nbase_url=\"ftp://a:1\"\ntoken_file=\"/t\"",
+		"path in url": "[[employee_relays]]\nname=\"a\"\nbase_url=\"http://a:1/x\"\ntoken_file=\"/t\"",
+		"userinfo":    "[[employee_relays]]\nname=\"a\"\nbase_url=\"http://u:p@a:1\"\ntoken_file=\"/t\"",
+		"no host":     "[[employee_relays]]\nname=\"a\"\nbase_url=\"http://\"\ntoken_file=\"/t\"",
+		"duplicate":   "[[employee_relays]]\nname=\"a\"\nbase_url=\"http://a:1\"\ntoken_file=\"/t\"\n[[employee_relays]]\nname=\"a\"\nbase_url=\"http://b:1\"\ntoken_file=\"/t\"",
+	} {
+		if _, err := Load(write(body)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

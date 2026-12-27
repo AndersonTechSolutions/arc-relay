@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"fmt"
 	"time"
 
@@ -285,4 +286,39 @@ func scanLogs(rows interface {
 		logs = append(logs, rl)
 	}
 	return logs, nil
+}
+
+// ServerUsage is when a server was last called and how often in the past week.
+type ServerUsage struct {
+	LastUsed *time.Time
+	Calls7d  int
+}
+
+// ServerUsageByID returns last-used time and 7-day call count per server.
+func (s *RequestLogStore) ServerUsageByID() (map[string]ServerUsage, error) {
+	// julianday() honours the UTC offset Go writes with each timestamp, so rows
+	// logged in any zone compare correctly.
+	rows, err := s.db.Query(`SELECT server_id, MAX(julianday(timestamp)),
+		COALESCE(SUM(julianday(timestamp) >= julianday('now', '-7 days')), 0)
+		FROM request_logs WHERE server_id IS NOT NULL GROUP BY server_id`)
+	if err != nil {
+		return nil, fmt.Errorf("querying server usage: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make(map[string]ServerUsage)
+	for rows.Next() {
+		var id string
+		var last sql.NullFloat64
+		var n int
+		if err := rows.Scan(&id, &last, &n); err != nil {
+			return nil, fmt.Errorf("scanning server usage: %w", err)
+		}
+		u := ServerUsage{Calls7d: n}
+		if last.Valid {
+			t := time.Unix(0, 0).Add(time.Duration((last.Float64 - 2440587.5) * 86400 * float64(time.Second)))
+			u.LastUsed = &t
+		}
+		out[id] = u
+	}
+	return out, rows.Err()
 }

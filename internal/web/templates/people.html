@@ -1,0 +1,60 @@
+{{define "title"}}People{{end}}
+{{define "content"}}
+<div class="page-header">
+  <h2>People</h2>
+</div>
+
+{{if not .Relays}}
+<div class="card"><div class="empty-state">
+  <p>No employee Relays are configured. Add an <code>[[employee_relays]]</code> entry to the config.</p>
+</div></div>
+{{else}}
+<div class="card" style="padding:0.5rem 1rem;">
+  {{range .Relays}}
+  <a href="/people?relay={{.Name}}" class="btn btn-sm {{if eq .Name $.Selected}}btn-primary{{else}}btn-outline{{end}}">{{.Name}}</a>
+  {{end}}
+</div>
+
+{{if not .Error}}
+<div class="card">
+  {{if .People}}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Person</th><th>Status</th><th>Last connected</th><th>Tool set</th><th>Actions</th></tr></thead>
+    <tbody>
+      {{range .People}}
+      <tr>
+        <td>{{if .Bot}}{{.Name}} <span class="badge badge-stdio">Bot (key)</span>{{else if .Email}}{{.Email}}{{else}}{{.Name}}{{end}}</td>
+        <td>
+          {{if .Enabled}}<span class="badge badge-running">Active</span>
+          {{else if .NoLogin}}<span class="badge badge-stopped">Not linked</span>
+          {{else}}<span class="badge badge-stopped">Off</span>{{end}}
+        </td>
+        <td>{{.LastSeen}}</td>
+        <td>{{if .Profile}}{{.Profile}}{{else}}-{{end}}</td>
+        <td>
+          {{if .Enabled}}
+          <form method="POST" action="/people/{{$.Selected}}/{{.ID}}/disable" style="display:inline"
+                onsubmit="return confirm('Disable access for this person? Their sessions and tokens are revoked.');">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <button type="submit" class="btn btn-outline btn-sm">Disable</button>
+          </form>
+          {{else if not .NoLogin}}
+          <form method="POST" action="/people/{{$.Selected}}/{{.ID}}/enable" style="display:inline">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <button type="submit" class="btn btn-success btn-sm">Enable</button>
+          </form>
+          {{end}}
+        </td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  </div>
+  {{else}}
+  <div class="empty-state"><p>No people on this Relay yet.</p></div>
+  {{end}}
+</div>
+{{end}}
+{{end}}
+{{end}}

@@ -326,7 +326,7 @@ func NewHandlers(cfg *config.Config, servers *store.ServerStore, users *store.Us
 	// Parse each page template together with the layout and middleware partials.
 	// Middleware partials define named templates (e.g. "middleware_archive") that
 	// can be invoked from server_detail.html via {{callTemplate .TemplateName .}}.
-	pages := []string{"dashboard.html", "server_form.html", "server_detail.html", "users.html", "api_keys.html", "logs.html", "device_auth.html", "profiles.html", "profile_detail.html", "oauth_authorize.html", "connect_desktop.html", "change_password.html"}
+	pages := []string{"dashboard.html", "server_form.html", "server_detail.html", "users.html", "people.html", "api_keys.html", "logs.html", "device_auth.html", "profiles.html", "profile_detail.html", "oauth_authorize.html", "connect_desktop.html", "change_password.html"}
 	for _, page := range pages {
 		t := template.New("").Funcs(funcMap)
 		// Add callTemplate func that captures this template set for dynamic dispatch.
@@ -412,6 +412,8 @@ func (h *Handlers) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/logs", h.requireAuth(h.handleLogs))
 	mux.HandleFunc("/users", h.requireAuth(h.handleUsers))
 	mux.HandleFunc("/users/", h.requireAuth(h.handleUserRoutes))
+	mux.HandleFunc("/people", h.requireAuth(h.handlePeople))
+	mux.HandleFunc("/people/", h.requireAuth(h.handlePersonToggle))
 	mux.HandleFunc("/api-keys", h.requireAuth(h.handleAPIKeys))
 	mux.HandleFunc("/api-keys/", h.requireAuth(h.handleAPIKeyRoutes))
 	mux.HandleFunc("/profiles", h.requireAuth(h.handleProfiles))
@@ -902,15 +904,59 @@ func (h *Handlers) handleServersList(w http.ResponseWriter, r *http.Request) {
 	}
 
 	serverCallCounts := map[string]int{}
+	usage := map[string]store.ServerUsage{}
 	if isAdmin && h.requestLogs != nil {
 		serverCallCounts, _ = h.requestLogs.ServerTotalCounts()
+		usage, _ = h.requestLogs.ServerUsageByID()
+	}
+	problemText := map[string]string{}
+	problemFull := map[string]string{}
+	lastUsed := map[string]string{}
+	calls7d := map[string]int{}
+	var problems, unused int
+	filter := r.URL.Query().Get("filter")
+	if filter != "problems" && filter != "unused" {
+		filter = ""
+	}
+	var shown []*store.Server
+	for _, s := range servers {
+		u := usage[s.ID]
+		calls7d[s.ID] = u.Calls7d
+		lastUsed[s.ID] = "never"
+		if u.LastUsed != nil {
+			lastUsed[s.ID] = timeAgoStr(*u.LastUsed)
+		}
+		isProblem := serverHasProblem(s)
+		isUnused := serverUnused30d(u)
+		if isProblem {
+			problems++
+			if isAdmin {
+				full := problemReason(s)
+				problemFull[s.ID] = full
+				problemText[s.ID] = truncateRunes(full, 160)
+			}
+		}
+		if isUnused {
+			unused++
+		}
+		if !isAdmin || filter == "" ||
+			(filter == "problems" && isProblem) || (filter == "unused" && isUnused) {
+			shown = append(shown, s)
+		}
 	}
 
 	h.render(w, r, "servers.html", map[string]any{
 		"Nav":              "servers",
 		"User":             user,
 		"IsAdmin":          isAdmin,
-		"Servers":          servers,
+		"Servers":          shown,
+		"Filter":           filter,
+		"ProblemCount":     problems,
+		"UnusedCount":      unused,
+		"LastUsed":         lastUsed,
+		"ProblemText":      problemText,
+		"ProblemFull":      problemFull,
+		"Calls7d":          calls7d,
 		"ServerTotal":      len(servers),
 		"ServersRunning":   running,
 		"ServersError":     errored,
@@ -918,6 +964,40 @@ func (h *Handlers) handleServersList(w http.ResponseWriter, r *http.Request) {
 		"EndpointCounts":   endpointCounts,
 		"ServerCallCounts": serverCallCounts,
 	})
+}
+
+// serverHasProblem is true for a server in error, or running but failing its
+// MCP health check. Stopped servers are not problems.
+func serverHasProblem(s *store.Server) bool {
+	return s.Status == store.StatusError || (s.Status == store.StatusRunning && s.Health == store.HealthUnhealthy)
+}
+
+// problemReason is the visible reason for a problem server: the start error,
+// else the failing health check's error, else a generic note.
+func problemReason(s *store.Server) string {
+	if s.Status == store.StatusError && s.ErrorMsg != "" {
+		return s.ErrorMsg
+	}
+	if s.HealthError != "" {
+		return s.HealthError
+	}
+	if s.ErrorMsg != "" {
+		return s.ErrorMsg
+	}
+	return "No reason recorded"
+}
+
+func truncateRunes(s string, n int) string {
+	r := []rune(strings.Join(strings.Fields(s), " "))
+	if len(r) <= n {
+		return string(r)
+	}
+	return string(r[:n-1]) + "…"
+}
+
+// serverUnused30d is true when a server has had no calls in 30 days.
+func serverUnused30d(u store.ServerUsage) bool {
+	return u.LastUsed == nil || time.Since(*u.LastUsed) > 30*24*time.Hour
 }
 
 func (h *Handlers) handleServerNew(w http.ResponseWriter, r *http.Request) {
