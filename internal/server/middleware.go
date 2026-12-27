@@ -143,6 +143,9 @@ func MCPAuth(users *store.UserStore, oauthTokens *store.OAuthTokenStore, baseURL
 				return
 			}
 
+			if err := users.TouchLastSeen(user.ID); err != nil {
+				slog.Warn("auth: record last seen failed", "user", user.ID, "err", err)
+			}
 			ctx := context.WithValue(r.Context(), userContextKey, user)
 			if apiKey != nil {
 				ctx = context.WithValue(ctx, apiKeyContextKey, apiKey)

@@ -45,8 +45,20 @@ func (s *UserStore) RetireEmployee(uid, registration string) error {
 	return tx.Commit()
 }
 
-// RetireIdentityUser is the multi-user form of retirement: it disables one
-// plain user's identities and revokes that user's sessions and OAuth tokens.
+// IsDisabled reports whether the user was disabled by an admin (RetireIdentityUser).
+// A missing user counts as disabled.
+func (s *UserStore) IsDisabled(uid string) (bool, error) {
+	var disabled bool
+	err := s.db.QueryRow("SELECT disabled_at IS NOT NULL FROM users WHERE id=?", uid).Scan(&disabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	return disabled, err
+}
+
+// RetireIdentityUser is the multi-user form of retirement: it disables the
+// user (every credential stops working: API keys are blocked, not deleted),
+// disables one plain user's identities and revokes that user's sessions and OAuth tokens.
 // The shared relay and every other user are untouched. Safe to repeat.
 func (s *UserStore) RetireIdentityUser(uid string) error {
 	tx, err := s.db.Begin()
@@ -65,6 +77,7 @@ func (s *UserStore) RetireIdentityUser(uid string) error {
 		return ErrUserNotFound
 	}
 	for _, q := range []string{
+		"UPDATE users SET disabled_at=COALESCE(disabled_at,CURRENT_TIMESTAMP) WHERE id=?",
 		"UPDATE user_identities SET disabled_at=COALESCE(disabled_at,CURRENT_TIMESTAMP) WHERE user_id=?",
 		"DELETE FROM sessions WHERE user_id=?",
 		"DELETE FROM oauth_tokens WHERE user_id=?",
