@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"fmt"
 	"time"
 
@@ -285,4 +286,54 @@ func scanLogs(rows interface {
 		logs = append(logs, rl)
 	}
 	return logs, nil
+}
+
+// ServerUsage is when a server was last called and how often in the past week.
+type ServerUsage struct {
+	LastUsed *time.Time
+	Calls7d  int
+}
+
+var logTimeLayouts = []string{
+	"2006-01-02 15:04:05.999999999-07:00",
+	"2006-01-02T15:04:05.999999999Z07:00",
+	"2006-01-02 15:04:05.999999999",
+	"2006-01-02 15:04:05",
+}
+
+func parseLogTime(s string) (time.Time, bool) {
+	for _, l := range logTimeLayouts {
+		if t, err := time.Parse(l, s); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// ServerUsageByID returns last-used time and 7-day call count per server.
+func (s *RequestLogStore) ServerUsageByID() (map[string]ServerUsage, error) {
+	rows, err := s.db.Query(`SELECT server_id, MAX(timestamp),
+		COALESCE(SUM(timestamp >= datetime('now', '-7 days')), 0)
+		FROM request_logs WHERE server_id IS NOT NULL GROUP BY server_id`)
+	if err != nil {
+		return nil, fmt.Errorf("querying server usage: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make(map[string]ServerUsage)
+	for rows.Next() {
+		var id string
+		var last sql.NullString
+		var n int
+		if err := rows.Scan(&id, &last, &n); err != nil {
+			return nil, fmt.Errorf("scanning server usage: %w", err)
+		}
+		u := ServerUsage{Calls7d: n}
+		if last.Valid {
+			if t, ok := parseLogTime(last.String); ok {
+				u.LastUsed = &t
+			}
+		}
+		out[id] = u
+	}
+	return out, rows.Err()
 }

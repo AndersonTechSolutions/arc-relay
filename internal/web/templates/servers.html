@@ -15,6 +15,14 @@
   <span class="summary-stat"><strong>{{.ServersStopped}}</strong> stopped</span>
 </div>
 
+{{if .IsAdmin}}
+<div class="card" style="padding:0.5rem 1rem;">
+  <a href="/servers" class="btn btn-sm {{if or (eq .Filter "") (eq .Filter "all")}}btn-primary{{else}}btn-outline{{end}}">All {{.ServerTotal}}</a>
+  <a href="/servers?filter=problems" class="btn btn-sm {{if eq .Filter "problems"}}btn-primary{{else}}btn-outline{{end}}">Problems {{.ProblemCount}}</a>
+  <a href="/servers?filter=unused" class="btn btn-sm {{if eq .Filter "unused"}}btn-primary{{else}}btn-outline{{end}}">Unused 30 days {{.UnusedCount}}</a>
+</div>
+{{end}}
+
 <div class="card">
   {{if .Servers}}
   <div class="table-wrap">
@@ -25,7 +33,7 @@
         <th>Type</th>
         <th>Status</th>
         <th>Endpoints</th>
-        {{if $.IsAdmin}}<th>Total Calls</th>{{end}}
+        {{if $.IsAdmin}}<th>Last used</th><th>7-day calls</th><th>Total Calls</th>{{end}}
         <th>Proxy URL</th>
         {{if $.IsAdmin}}<th>Actions</th>{{end}}
       </tr>
@@ -40,6 +48,7 @@
           {{if eq (printf "%s" .Status) "running"}}<span class="health-dot health-dot-{{.Health}}" title="MCP health: {{.Health}}{{if .HealthError}} - {{.HealthError}}{{end}}"></span>{{end}}
         </td>
         <td>{{with index $.EndpointCounts .ID}}{{.}}{{else}}-{{end}}</td>
+        {{if $.IsAdmin}}<td>{{index $.LastUsed .ID}}</td><td>{{index $.Calls7d .ID}}</td>{{end}}
         {{if $.IsAdmin}}<td>{{with index $.ServerCallCounts .ID}}{{.}}{{else}}0{{end}}</td>{{end}}
         <td><code>/mcp/{{.Name}}</code></td>
         {{if $.IsAdmin}}
@@ -70,6 +79,8 @@
     </tbody>
   </table>
   </div>
+  {{else if and .IsAdmin .Filter (ne .Filter "all")}}
+  <div class="empty-state"><p>No servers match this filter.</p></div>
   {{else}}
   <div class="empty-state">
     {{if .IsAdmin}}

@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +22,38 @@ type Config struct {
 	Skills     SkillsConfig     `toml:"skills"`
 	SentryDSN  string           `toml:"sentry_dsn"`
 	LogLevel   string           `toml:"log_level"`
+	// EmployeeRelays are the multi-mode employee Relays whose management
+	// listener this Relay's People page talks to.
+	EmployeeRelays []EmployeeRelayConfig `toml:"employee_relays"`
+}
+
+// EmployeeRelayConfig points at one employee Relay's private management
+// listener. TokenFile holds the service token (never put it in this file).
+type EmployeeRelayConfig struct {
+	Name      string `toml:"name"`
+	BaseURL   string `toml:"base_url"`
+	TokenFile string `toml:"token_file"`
+}
+
+func (c *Config) validateEmployeeRelays() error {
+	seen := map[string]bool{}
+	for i := range c.EmployeeRelays {
+		r := &c.EmployeeRelays[i]
+		r.Name = strings.TrimSpace(r.Name)
+		r.BaseURL = strings.TrimRight(strings.TrimSpace(r.BaseURL), "/")
+		if r.Name == "" || r.TokenFile == "" {
+			return fmt.Errorf("employee_relays[%d]: name and token_file are required", i)
+		}
+		if seen[r.Name] {
+			return fmt.Errorf("employee_relays: duplicate name %q", r.Name)
+		}
+		seen[r.Name] = true
+		u, err := url.Parse(r.BaseURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.User != nil {
+			return fmt.Errorf("employee_relays[%d]: base_url must be http(s)://host[:port] with no path", i)
+		}
+	}
+	return nil
 }
 
 // SkillsConfig holds the on-disk location for skill bundle archives. Defaults
@@ -210,6 +243,10 @@ func Load(path string) (*Config, error) {
 		if _, err := fmt.Sscanf(v, "%d", &port); err == nil {
 			cfg.Server.Port = port
 		}
+	}
+
+	if err := cfg.validateEmployeeRelays(); err != nil {
+		return nil, err
 	}
 
 	return cfg, nil

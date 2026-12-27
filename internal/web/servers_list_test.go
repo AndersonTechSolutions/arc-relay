@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/comma-compliance/arc-relay/internal/store"
 )
@@ -128,5 +129,95 @@ func TestServersList_NonAdminScopedSummary(t *testing.T) {
 	// The inaccessible servers should NOT appear
 	if strings.Contains(body, "priv-server-a") || strings.Contains(body, "priv-server-b") {
 		t.Errorf("body should not contain inaccessible servers for non-admin user")
+	}
+}
+
+func logCall(t *testing.T, rig *dashRig, serverID string, ago time.Duration) {
+	t.Helper()
+	if err := rig.h.requestLogs.Create(&store.RequestLog{ServerID: serverID, UserID: rig.admin.ID, Method: "tools/call", Status: "ok", Timestamp: time.Now().Add(-ago)}); err != nil {
+		t.Fatalf("log: %v", err)
+	}
+}
+
+func serversBody(t *testing.T, rig *dashRig, query string) string {
+	t.Helper()
+	rw := httptest.NewRecorder()
+	rig.h.handleServersList(rw, rig.adminReq(t, "GET", "/servers"+query, nil))
+	if rw.Code != http.StatusOK {
+		t.Fatalf("status = %d", rw.Code)
+	}
+	return rw.Body.String()
+}
+
+func TestServersList_LastUsedCallsAndFilters(t *testing.T) {
+	rig := newDashRig(t)
+	rig.h.requestLogs = store.NewRequestLogStore(rig.testDB)
+	busy := seedServer(t, rig, "busy-srv", store.StatusRunning)
+	old := seedServer(t, rig, "old-srv", store.StatusRunning)
+	idle := seedServer(t, rig, "idle-srv", store.StatusStopped)
+	broken := seedServer(t, rig, "broken-srv", store.StatusError)
+	sick := seedServer(t, rig, "sick-srv", store.StatusRunning)
+	if err := rig.serverStore.UpdateHealth(sick.ID, store.HealthUnhealthy, "401 from Odoo"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		logCall(t, rig, busy.ID, time.Duration(i+1)*time.Hour)
+	}
+	logCall(t, rig, busy.ID, 20*24*time.Hour) // total 4, 7-day 3
+	logCall(t, rig, old.ID, 45*24*time.Hour)  // used, but not in 30 days
+	logCall(t, rig, broken.ID, 2*24*time.Hour)
+	logCall(t, rig, sick.ID, time.Hour)
+	_ = idle
+
+	all := serversBody(t, rig, "")
+	for _, want := range []string{"Last used", "7-day calls", "1h ago", "never", "Problems 2", "Unused 30 days 2", "All 5"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("all view missing %q", want)
+		}
+	}
+	has := func(body string, names ...string) map[string]bool {
+		m := map[string]bool{}
+		for _, n := range []string{"busy-srv", "old-srv", "idle-srv", "broken-srv", "sick-srv"} {
+			m[n] = strings.Contains(body, ">"+n+"<")
+		}
+		for _, n := range names {
+			if !m[n] {
+				t.Errorf("expected %s", n)
+			}
+			delete(m, n)
+		}
+		for n, shown := range m {
+			if shown {
+				t.Errorf("unexpected %s", n)
+			}
+		}
+		return nil
+	}
+	has(all, "busy-srv", "old-srv", "idle-srv", "broken-srv", "sick-srv")
+	has(serversBody(t, rig, "?filter=problems"), "broken-srv", "sick-srv")
+	has(serversBody(t, rig, "?filter=unused"), "old-srv", "idle-srv")
+	has(serversBody(t, rig, "?filter=all"), "busy-srv", "old-srv", "idle-srv", "broken-srv", "sick-srv")
+	has(serversBody(t, rig, "?filter=bogus"), "busy-srv", "old-srv", "idle-srv", "broken-srv", "sick-srv")
+}
+
+func TestServersList_NonAdminHasNoUsageColumnsOrFilters(t *testing.T) {
+	rig := newDashRig(t)
+	rig.h.requestLogs = store.NewRequestLogStore(rig.testDB)
+	srv := seedServer(t, rig, "pub-srv", store.StatusRunning)
+	logCall(t, rig, srv.ID, time.Hour)
+	nonAdmin, _ := rig.users.Create("na", "pw", "user")
+	ps := store.NewProfileStore(rig.testDB)
+	p, _ := ps.Create("p", "")
+	_ = ps.SetPermission(p.ID, srv.ID, "tool", "t")
+	nonAdmin.ProfileID = &p.ID
+	rig.h.profileStore = ps
+	rw := httptest.NewRecorder()
+	rig.h.handleServersList(rw, rig.userReq(t, nonAdmin, "GET", "/servers?filter=problems", nil))
+	body := rw.Body.String()
+	if strings.Contains(body, "Last used") || strings.Contains(body, "7-day") || strings.Contains(body, "Unused 30") {
+		t.Error("non-admin sees admin usage data")
+	}
+	if !strings.Contains(body, "pub-srv") {
+		t.Error("non-admin filter must not hide servers")
 	}
 }
