@@ -270,7 +270,8 @@ func TestServersList_LastUsedNotNeverForRealLogRow(t *testing.T) {
 	srv := seedServer(t, rig, "zone-srv", store.StatusRunning)
 	// Written by the real store method, in a non-UTC zone.
 	zone := time.FixedZone("EST", -5*3600)
-	if err := rig.h.requestLogs.Create(&store.RequestLog{ServerID: srv.ID, UserID: rig.admin.ID, Method: "tools/call", Status: "ok", Timestamp: time.Now().Add(-3 * time.Hour).In(zone)}); err != nil {
+	// 30s past the hour: SQLite rounds to the millisecond, so exactly 3h can read as "2h ago".
+	if err := rig.h.requestLogs.Create(&store.RequestLog{ServerID: srv.ID, UserID: rig.admin.ID, Method: "tools/call", Status: "ok", Timestamp: time.Now().Add(-3*time.Hour - 30*time.Second).In(zone)}); err != nil {
 		t.Fatal(err)
 	}
 	body := serversBody(t, rig, "")
