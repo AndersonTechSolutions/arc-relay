@@ -161,7 +161,7 @@ func TestServersList_LastUsedCallsAndFilters(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 3; i++ {
-		logCall(t, rig, busy.ID, time.Duration(i+1)*time.Hour)
+		logCall(t, rig, busy.ID, time.Duration(i+1)*time.Hour+30*time.Second)
 	}
 	logCall(t, rig, busy.ID, 20*24*time.Hour) // total 4, 7-day 3
 	logCall(t, rig, old.ID, 45*24*time.Hour)  // used, but not in 30 days
