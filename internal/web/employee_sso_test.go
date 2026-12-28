@@ -3,6 +3,7 @@ package web
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -93,19 +94,15 @@ func TestEmployeeSSOMulti(t *testing.T) {
 	}
 	id := &oidc.IDToken{Subject: "sub-1", Nonce: "n1"}
 	claims := employeeClaims{"Pending@andersontechsolutions.com", true}
-	if h.resolveEmployee(id, claims, flow) != nil {
-		t.Fatal("unknown subject must be denied")
-	}
+	expectDenied(t, h, id, claims, flow, "not_linked")
 	if err := h.users.LinkIdentity(u.ID, "keycloak", "sub-1", "pending@andersontechsolutions.com"); err != nil {
 		t.Fatal(err)
 	}
-	if h.resolveEmployee(id, claims, flow) != nil {
-		t.Fatal("user without a profile must be denied")
-	}
+	expectDenied(t, h, id, claims, flow, "no_profile")
 	if err := h.users.UpdateProfile(u.ID, ptr("p")); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.resolveEmployee(id, claims, flow); got == nil || got.ID != u.ID {
+	if got, d := h.resolveEmployee(id, claims, flow); d != nil || got == nil || got.ID != u.ID {
 		t.Fatal("linked employee should resolve")
 	}
 	bad := map[string]func() (*oidc.IDToken, employeeClaims, employeeFlow){
@@ -126,17 +123,47 @@ func TestEmployeeSSOMulti(t *testing.T) {
 			return id, employeeClaims{"someone@andersontechsolutions.com", true}, flow
 		},
 	}
+	want := map[string]string{"wrong subject": "not_linked", "empty subject": "invalid_token", "wrong nonce": "invalid_token",
+		"unverified": "email_not_verified", "other domain": "not_company_email", "email mismatch": "email_changed"}
 	for name, f := range bad {
 		i, c, fl := f()
-		if h.resolveEmployee(i, c, fl) != nil {
-			t.Fatal(name, "must be denied")
-		}
+		expectDenied(t, h, i, c, fl, want[name])
 	}
 	if err := h.users.RetireIdentityUser(u.ID); err != nil {
 		t.Fatal(err)
 	}
-	if h.resolveEmployee(id, claims, flow) != nil {
-		t.Fatal("disabled identity must be denied")
+	expectDenied(t, h, id, claims, flow, "disabled")
+}
+
+func expectDenied(t *testing.T, h *Handlers, id *oidc.IDToken, c employeeClaims, f employeeFlow, code string) {
+	t.Helper()
+	u, d := h.resolveEmployee(id, c, f)
+	if u != nil || d == nil || d.code != code {
+		t.Fatalf("want denial %q, got user %v denial %v", code, u, d)
+	}
+}
+
+// The page must tell an expired sign-in apart from one Keycloak refused.
+func TestEmployeeSSODenialPages(t *testing.T) {
+	h, _, _ := newMultiSSO(t)
+	state, v := h.employeeFlows.start("/authorize?x")
+	v.expires = time.Now().Add(-time.Minute)
+	h.employeeFlows.pending[state] = v
+	for name, c := range map[string]struct{ url, cookie, want string }{
+		"expired":   {"/login?code=c&state=" + state, v.browser, denyExpired.text},
+		"no cookie": {"/login?code=c&state=" + state, "", denyExpired.text},
+		"cancelled": {"/login?error=access_denied&state=" + state, v.browser, denyCancelled.text},
+		"bad next":  {"/login?next=https%3A%2F%2Fevil.example", "", denyRequest.text},
+	} {
+		r := httptest.NewRequest("GET", c.url, nil)
+		if c.cookie != "" {
+			r.AddCookie(&http.Cookie{Name: flowCookie, Value: c.cookie})
+		}
+		w := httptest.NewRecorder()
+		h.handleLogin(w, r)
+		if w.Code != 403 || strings.TrimSpace(w.Body.String()) != c.want {
+			t.Fatal(name, w.Code, w.Body.String())
+		}
 	}
 }
 
